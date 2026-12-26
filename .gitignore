@@ -1,0 +1,17 @@
+# 构建产物
+*.exe
+*.dll
+*.pdb
+
+# 运行期数据与日志
+ServerConfig/
+logs/
+db/
+*.log
+
+# 临时文件
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+__pycache__/

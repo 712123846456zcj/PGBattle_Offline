@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rePUBG · GM</title>
+<style>
+  :root{
+    --bg:#212121; --sidebar:#171717; --panel:#2a2a2a; --panel2:#303030;
+    --border:#3d3d3d; --text:#ececec; --muted:#9b9b9b; --accent:#d8a13a;
+    --ok:#4caf7d; --err:#e06c6c; --radius:12px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.55 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+    display:flex;height:100vh;overflow:hidden}
+  /* ---------- 侧边栏 ---------- */
+  aside{width:264px;flex:0 0 264px;background:var(--sidebar);border-right:1px solid var(--border);
+    display:flex;flex-direction:column;padding:14px 10px;gap:2px}
+  .brand{display:flex;align-items:center;gap:10px;padding:6px 10px 16px}
+  .brand .dot{width:22px;height:22px;border-radius:6px;background:linear-gradient(145deg,#f0c04a,#b57f1d)}
+  .brand b{font-size:15px;letter-spacing:.3px}
+  .brand span{font-size:11px;color:var(--muted);display:block;font-weight:400}
+  .nav{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:9px;cursor:pointer;
+    color:#d5d5d5;font-size:13.5px;user-select:none}
+  .nav:hover{background:#232323}
+  .nav.active{background:#2f2f2f;color:#fff}
+  .nav .ic{width:18px;height:18px;flex:0 0 18px;opacity:.85}
+  .spacer{flex:1}
+  .langbox{padding:10px;border-top:1px solid var(--border)}
+  .langbox label{font-size:11px;color:var(--muted);display:block;margin-bottom:6px}
+  /* ---------- 主区 ---------- */
+  main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+  header{padding:18px 28px 12px;border-bottom:1px solid var(--border)}
+  header h1{margin:0;font-size:17px;font-weight:600}
+  header p{margin:4px 0 0;color:var(--muted);font-size:12.5px}
+  .scroll{flex:1;overflow:auto;padding:22px 28px 60px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);
+    padding:18px;margin-bottom:16px;max-width:1000px}
+  .card h2{margin:0 0 14px;font-size:14px;font-weight:600;color:#f3f3f3}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+  .grow{flex:1;min-width:180px}
+  label.f{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
+  input,select,textarea{width:100%;background:#1e1e1e;border:1px solid var(--border);color:var(--text);
+    border-radius:9px;padding:9px 11px;font:inherit;font-size:13px;outline:none}
+  input:focus,select:focus,textarea:focus{border-color:#5a5a5a;background:#242424}
+  textarea{resize:vertical;min-height:64px}
+  .btn{background:#2f2f2f;border:1px solid var(--border);color:var(--text);border-radius:9px;
+    padding:9px 15px;font:inherit;font-size:13px;cursor:pointer}
+  .btn:hover{background:#383838}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#201a08;font-weight:600}
+  .btn.primary:hover{filter:brightness(1.06)}
+  .btn.sm{padding:5px 10px;font-size:12px;border-radius:7px}
+  .seg{display:inline-flex;background:#1e1e1e;border:1px solid var(--border);border-radius:9px;padding:2px}
+  .seg button{background:transparent;border:0;color:var(--muted);padding:6px 13px;border-radius:7px;
+    font:inherit;font-size:12.5px;cursor:pointer}
+  .seg button.on{background:#3a3a3a;color:#fff}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #333}
+  th{color:var(--muted);font-weight:500;position:sticky;top:0;background:var(--panel)}
+  tbody tr:hover{background:#313131;cursor:pointer}
+  .mono{font-family:ui-monospace,Consolas,monospace}
+  .tag{display:inline-block;padding:1px 7px;border-radius:6px;background:#3a3a3a;color:#cfcfcf;font-size:11px}
+  .q-legendary{color:#e0a33a}.q-mythic{color:#c86bff}.q-epic{color:#7a6bff}
+  .q-rare{color:#4f9bff}.q-uncommon{color:#5fbf7f}.q-common{color:#b9b9b9}.q-ultra{color:#ff7ac2}
+  .muted{color:var(--muted)}
+  .list{max-height:360px;overflow:auto;border:1px solid var(--border);border-radius:9px}
+  .hint{font-size:12px;color:var(--muted);margin-top:8px}
+  .pill{display:inline-flex;gap:6px;align-items:center;background:#1e1e1e;border:1px solid var(--border);
+    border-radius:999px;padding:5px 11px;font-size:12px}
+  .items{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  .chip{display:inline-flex;align-items:center;gap:8px;background:#262626;border:1px solid var(--border);
+    border-radius:8px;padding:5px 9px;font-size:12px}
+  .chip button{background:transparent;border:0;color:var(--muted);cursor:pointer;font-size:14px;line-height:1}
+  #toast{position:fixed;right:22px;bottom:22px;display:flex;flex-direction:column;gap:8px;z-index:9}
+  .toast{background:#2f2f2f;border:1px solid var(--border);border-left:3px solid var(--accent);
+    border-radius:9px;padding:10px 14px;font-size:12.5px;box-shadow:0 8px 24px #0007;max-width:340px}
+  .toast.err{border-left-color:var(--err)}
+  .toast.ok{border-left-color:var(--ok)}
+  .hidden{display:none!important}
+  .kpi{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:4px}
+  details summary{cursor:pointer;color:var(--muted);font-size:12.5px;margin:6px 0}
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand"><div class="dot"></div><div><b>rePUBG GM</b><span id="brandSub">本地服务器 · 0.3.0</span></div></div>
+  <div class="nav active" data-view="mail">
+    <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M3 7l9 6 9-6"/></svg>
+    <span data-i18n="navMail">邮件系统</span>
+  </div>
+  <div class="nav" data-view="ids">
+    <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v16"/></svg>
+    <span data-i18n="navIds">ID 表</span>
+  </div>
+  <div class="nav" data-view="pass">
+    <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+    <span data-i18n="navPass">通行证赛季</span>
+  </div>
+  <div class="nav" data-view="ranked">
+    <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 20V9m7 11V4m7 16v-7"/></svg>
+    <span data-i18n="navRanked">竞技赛季</span>
+  </div>
+  <div class="nav" data-view="game">
+    <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 12h3m-1.5-1.5v3M16 11h.01M18 13h.01"/></svg>
+    <span>游戏控制</span>
+  </div>
+  <div class="spacer"></div>
+  <div class="langbox">
+    <label data-i18n="langLabel">语言 / Language</label>
+    <select id="lang">
+      <option value="zh-CN">简体中文</option>
+      <option value="zh-TW">繁體中文</option>
+      <option value="en">English</option>
+      <option value="ru">Русский</option>
+      <option value="es">Español</option>
+      <option value="ja">日本語</option>
+    </select>
+  </div>
+</aside>
+
+<main>
+  <header>
+    <h1 id="viewTitle">邮件系统</h1>
+    <p id="viewSub">给单个玩家或全服发放物品、货币与邮件</p>
+  </header>
+  <div class="scroll">
+
+    <!-- ============ 邮件 ============ -->
+    <section id="view-mail">
+      <div class="card">
+        <h2 data-i18n="mailTitle">发送邮件</h2>
+        <div class="row">
+          <div class="seg" id="scopeSeg">
+            <button class="on" data-scope="one" data-i18n="scopeOne">指定玩家</button>
+            <button data-scope="all" data-i18n="scopeAll">全服</button>
+          </div>
+          <div class="grow" id="playerPick">
+            <label class="f" data-i18n="recipient">收件人</label>
+            <select id="playerSel"></select>
+          </div>
+        </div>
+        <div class="row">
+          <div class="grow">
+            <label class="f" data-i18n="mailSubject">标题</label>
+            <input id="mTitle" placeholder="GM 邮件">
+          </div>
+          <div class="grow">
+            <label class="f" data-i18n="mailSender">发件人</label>
+            <input id="mSender" placeholder="rePUBG 本地服务器">
+          </div>
+        </div>
+        <div class="row">
+          <div class="grow" style="flex:1 1 100%">
+            <label class="f" data-i18n="mailBody">正文</label>
+            <textarea id="mBody" placeholder="欢迎来到本地服务器"></textarea>
+          </div>
+        </div>
+        <div class="row">
+          <div class="grow"><label class="f">BP</label><input id="mBp" type="number" value="0"></div>
+          <div class="grow"><label class="f">G-Coin</label><input id="mGcoin" type="number" value="0"></div>
+        </div>
+        <div class="row">
+          <div class="grow"><label class="f" data-i18n="addItem">添加物品</label>
+            <input id="itemInput" class="mono" placeholder="itemdesc.1708001 或名字，回车搜索">
+          </div>
+          <div style="flex:0 0 110px"><label class="f" data-i18n="count">数量</label><input id="itemCount" type="number" value="1"></div>
+          <div style="align-self:flex-end"><button class="btn" id="addItemBtn" data-i18n="add">加入</button></div>
+        </div>
+        <div class="items" id="mailItems"></div>
+        <div class="row" style="margin-top:16px">
+          <button class="btn primary" id="sendBtn" data-i18n="send">发送邮件</button>
+          <span class="hint" id="mailHint"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 data-i18n="saveTitle">玩家存档</h2>
+        <div class="kpi" id="saveKpi"></div>
+        <div class="row" style="margin-top:12px" id="curRow"></div>
+        <details>
+          <summary data-i18n="rawJson">原始 JSON（可直接编辑后写入）</summary>
+          <textarea id="rawJson" class="mono" style="min-height:220px;margin-top:8px"></textarea>
+          <div class="row" style="margin-top:10px">
+            <button class="btn" id="saveRaw" data-i18n="writeSave">写回存档</button>
+            <button class="btn" id="reloadSave" data-i18n="reload">重新加载</button>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- ============ ID 表 ============ -->
+    <section id="view-ids" class="hidden">
+      <div class="card">
+        <h2 data-i18n="idsTitle">ID 检索</h2>
+        <div class="row">
+          <div class="grow"><input id="idsQ" placeholder="输入 ID 或名字，例如 枪械 / AK / 1708001"></div>
+          <div style="flex:0 0 160px">
+            <select id="idsKind">
+              <option value="" data-i18n="kindAll">全部类型</option>
+              <option value="item" data-i18n="kindItem">道具/皮肤</option>
+              <option value="weapon" data-i18n="kindWeapon">武器</option>
+              <option value="crate" data-i18n="kindCrate">箱子</option>
+              <option value="currency" data-i18n="kindCurrency">货币</option>
+              <option value="workshop" data-i18n="kindWorkshop">工坊</option>
+            </select>
+          </div>
+          <button class="btn" id="idsGo" data-i18n="search">搜索</button>
+        </div>
+        <div class="kpi"><span class="pill" id="idsStat">—</span><span class="pill" id="idsTotal">—</span></div>
+        <div class="list" style="margin-top:12px">
+          <table><thead><tr>
+            <th style="width:190px">ID</th><th style="width:80px" data-i18n="type">类型</th>
+            <th data-i18n="name">名称</th><th style="width:90px" data-i18n="quality">品质</th><th style="width:78px"></th>
+          </tr></thead><tbody id="idsBody"></tbody></table>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn sm" id="idsPrev" data-i18n="prev">上一页</button>
+          <button class="btn sm" id="idsNext" data-i18n="next">下一页</button>
+          <span class="hint" id="idsPage"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 通行证 ============ -->
+    <section id="view-pass" class="hidden">
+      <div class="card">
+        <h2 data-i18n="passTitle">通行证赛季</h2>
+        <div class="kpi" id="passKpi"></div>
+        <p class="hint" data-i18n="passTodo">待办：任务开放系统（任务表 / 经验 / 领取状态）—— 数据源已抓到 GetPassDataResult，下一步接入。</p>
+      </div>
+    </section>
+
+    <!-- ============ 竞技 ============ -->
+    <section id="view-ranked" class="hidden">
+      <div class="card">
+        <h2 data-i18n="rankedTitle">竞技赛季</h2>
+        <div class="kpi" id="rankKpi"></div>
+        <p class="hint" data-i18n="rankedTodo">待办：活动开放系统（段位 / 奖励发放 / 赛季开关）—— 数据源 GetCompetitiveRankConfigView 已抓到。</p>
+      </div>
+    </section>
+
+    <!-- ============ 游戏控制 ============ -->
+    <section id="view-game" class="hidden">
+      <div class="card">
+        <h2>离线模式（POBG）</h2>
+        <p class="hint">服务端下发命令 → 游戏内网页 → 原生桥 <code>runOfflineMode("pobg")</code>。客户端会从在线大厅切到 POBG 像素菜单；进去后需要手动点一次「开始」（原生菜单，网页点不到）。</p>
+        <button class="btn" id="btnOffline">一键进入 POBG</button>
+      </div>
+
+      <div class="card">
+        <h2>加入自建对局（3D）</h2>
+        <p class="hint">走原生桥 <code>joinToDedicatedServer</code>：地址、AES 三元组、会话串都由我们自己给。需要一台能应答 UE NetDriver 的游戏服。</p>
+        <div class="row">
+          <label>服务器地址</label>
+          <input id="joinAddr" placeholder="127.0.0.1:7777" value="127.0.0.1:7777">
+        </div>
+        <div class="row">
+          <label>模式名</label>
+          <input id="joinMode" placeholder="official" value="official">
+        </div>
+        <div class="row">
+          <label>会话 ID</label>
+          <input id="joinSession" placeholder="留空自动生成">
+        </div>
+        <button class="btn" id="btnJoin">下发 joinToDedicatedServer</button>
+        <p class="hint" id="joinHint"></p>
+      </div>
+
+      <div class="card">
+        <h2>场景切换</h2>
+        <div class="row">
+          <label>场景名</label>
+          <input id="sceneName" placeholder="Basic" value="Basic">
+        </div>
+        <button class="btn" id="btnScene">切换场景</button>
+      </div>
+
+      <div class="card">
+        <h2>卡池 / 发物（内测 1.0）</h2>
+        <p class="hint">卡池概率表来自官方 <code>GetCategorizedCrateSummaryData</code>（308 箱 / 129 个唯一物品）；发物与发币直接写上方「玩家存档」里选中的账号。</p>
+        <div class="row">
+          <label>箱子 ID</label>
+          <input id="crateId" value="itemdesc.14000029" placeholder="itemdesc.xxxxxxxx">
+          <button class="btn" id="btnCrateLookup">看概率表</button>
+          <button class="btn" id="btnCrateGive">发 1 个到背包</button>
+        </div>
+        <div class="row">
+          <label>物品 ID</label>
+          <input id="giveItemId" placeholder="itemdesc.xxxxxxxx">
+          <input id="giveItemCount" value="1" style="width:70px">
+          <button class="btn" id="btnGiveItem">发物品</button>
+        </div>
+        <div class="row">
+          <label>货币 ID</label>
+          <input id="giveCurId" value="currencydesc.bp" list="curList" placeholder="currencydesc.gcoin">
+          <datalist id="curList"></datalist>
+          <input id="giveCurAmount" value="1000" style="width:90px">
+          <button class="btn" id="btnGiveCur">加余额</button>
+        </div>
+        <div class="row">
+          <label>快捷发币</label>
+          <button class="btn sm" id="btnQuickGcoin">G-Coin +1000</button>
+          <button class="btn sm" id="btnQuickBp">BP +10000</button>
+          <button class="btn sm" id="btnQuickPolymers">聚合物 +1000</button>
+          <span class="hint" id="curCount"></span>
+        </div>
+        <div class="row">
+          <label>全皮肤入库</label>
+          <button class="btn" id="btnGrantAll">发放全部服装 / 枪皮</button>
+          <span class="hint">物品静态表去重入库，幂等；发完刷新客户端（F5/重连）生效</span>
+        </div>
+        <pre id="crateLog" class="hint">（还没有操作）</pre>
+      </div>
+
+      <div class="card">
+        <h2>命令回执</h2>
+        <p class="hint">下发后游戏内页面 2 秒内会拉走命令，回执写在服务端日志的 <code>cmd-note</code> 行。</p>
+        <pre id="gameLog" class="hint">（还没有操作）</pre>
+      </div>
+    </section>
+
+  </div>
+</main>
+<div id="toast"></div>
+
+<script>
+"use strict";
+/* ------------------------------------------------------------------ */
+/* i18n                                                                */
+/* ------------------------------------------------------------------ */
+const I18N = {
+  "zh-CN":{navMail:"邮件系统",navIds:"ID 表",navPass:"通行证赛季",navRanked:"竞技赛季",
+    mailTitle:"发送邮件",scopeOne:"指定玩家",scopeAll:"全服",recipient:"收件人",mailSubject:"标题",
+    mailSender:"发件人",mailBody:"正文",addItem:"添加物品",count:"数量",add:"加入",send:"发送邮件",
+    saveTitle:"玩家存档",rawJson:"原始 JSON（可直接编辑后写入）",writeSave:"写回存档",reload:"重新加载",
+    idsTitle:"ID 检索",kindAll:"全部类型",kindItem:"道具/皮肤",kindWeapon:"武器",kindCrate:"箱子",
+    kindCurrency:"货币",kindWorkshop:"工坊",search:"搜索",type:"类型",name:"名称",quality:"品质",
+    prev:"上一页",next:"下一页",passTitle:"通行证赛季",
+    passTodo:"待办：任务开放系统（任务表 / 经验 / 领取状态）—— 数据源已抓到 GetPassDataResult，下一步接入。",
+    rankedTitle:"竞技赛季",rankedTodo:"待办：活动开放系统（段位 / 奖励发放 / 赛季开关）—— 数据源 GetCompetitiveRankConfigView 已抓到。",
+    langLabel:"语言 / Language",subMail:"给单个玩家或全服发放物品、货币与邮件",subIds:"所有道具 / 武器 / 皮肤 / 箱子 / 货币的代码检索",
+    subPass:"通行证赛季与任务开放（待办）",subRanked:"竞技赛季与活动开放（待办）",noPlayer:"还没有玩家存档，先在游戏里登录一次",
+    sent:"已发送",copied:"已复制",saved:"已写入",failed:"操作失败",loading:"加载中…"},
+  "zh-TW":{navMail:"郵件系統",navIds:"ID 表",navPass:"通行證賽季",navRanked:"競技賽季",
+    mailTitle:"發送郵件",scopeOne:"指定玩家",scopeAll:"全服",recipient:"收件人",mailSubject:"標題",
+    mailSender:"寄件人",mailBody:"內文",addItem:"加入物品",count:"數量",add:"加入",send:"發送郵件",
+    saveTitle:"玩家存檔",rawJson:"原始 JSON（可直接編輯後寫入）",writeSave:"寫回存檔",reload:"重新載入",
+    idsTitle:"ID 檢索",kindAll:"全部類型",kindItem:"道具/外觀",kindWeapon:"武器",kindCrate:"箱子",
+    kindCurrency:"貨幣",kindWorkshop:"工坊",search:"搜尋",type:"類型",name:"名稱",quality:"品質",
+    prev:"上一頁",next:"下一頁",passTitle:"通行證賽季",
+    passTodo:"待辦：任務開放系統（任務表 / 經驗 / 領取狀態）—— 資料源已抓到 GetPassDataResult，下一步接入。",
+    rankedTitle:"競技賽季",rankedTodo:"待辦：活動開放系統（段位 / 獎勵發放 / 賽季開關）—— 資料源 GetCompetitiveRankConfigView 已抓到。",
+    langLabel:"語言 / Language",subMail:"給單一玩家或全服發放物品、貨幣與郵件",subIds:"所有道具 / 武器 / 外觀 / 箱子 / 貨幣的代碼檢索",
+    subPass:"通行證賽季與任務開放（待辦）",subRanked:"競技賽季與活動開放（待辦）",noPlayer:"還沒有玩家存檔，先在遊戲裡登入一次",
+    sent:"已發送",copied:"已複製",saved:"已寫入",failed:"操作失敗",loading:"載入中…"},
+  "en":{navMail:"Mail",navIds:"ID table",navPass:"Season pass",navRanked:"Ranked season",
+    mailTitle:"Send mail",scopeOne:"Single player",scopeAll:"All players",recipient:"Recipient",mailSubject:"Subject",
+    mailSender:"Sender",mailBody:"Body",addItem:"Add item",count:"Count",add:"Add",send:"Send",
+    saveTitle:"Player save",rawJson:"Raw JSON (editable)",writeSave:"Write save",reload:"Reload",
+    idsTitle:"ID search",kindAll:"All kinds",kindItem:"Items",kindWeapon:"Weapons",kindCrate:"Crates",
+    kindCurrency:"Currency",kindWorkshop:"Workshop",search:"Search",type:"Kind",name:"Name",quality:"Quality",
+    prev:"Prev",next:"Next",passTitle:"Season pass",
+    passTodo:"TODO: mission opening system (missions / XP / claim state). Data source GetPassDataResult already captured.",
+    rankedTitle:"Ranked season",rankedTodo:"TODO: event opening system (rank / rewards / season switch). Data source GetCompetitiveRankConfigView captured.",
+    langLabel:"Language",subMail:"Grant items, currency and mail to one player or everyone",subIds:"Search every item / weapon / skin / crate / currency ID",
+    subPass:"Season pass and missions (todo)",subRanked:"Ranked season and events (todo)",noPlayer:"No player save yet — log in once in game",
+    sent:"Sent",copied:"Copied",saved:"Saved",failed:"Failed",loading:"Loading…"},
+  "ru":{navMail:"Почта",navIds:"Таблица ID",navPass:"Сезонный пропуск",navRanked:"Рейтинговый сезон",
+    mailTitle:"Отправить письмо",scopeOne:"Один игрок",scopeAll:"Все игроки",recipient:"Получатель",mailSubject:"Тема",
+    mailSender:"Отправитель",mailBody:"Текст",addItem:"Добавить предмет",count:"Кол-во",add:"Добавить",send:"Отправить",
+    saveTitle:"Сохранение игрока",rawJson:"Исходный JSON (можно править)",writeSave:"Записать",reload:"Обновить",
+    idsTitle:"Поиск ID",kindAll:"Все типы",kindItem:"Предметы",kindWeapon:"Оружие",kindCrate:"Ящики",
+    kindCurrency:"Валюта",kindWorkshop:"Мастерская",search:"Поиск",type:"Тип",name:"Название",quality:"Качество",
+    prev:"Назад",next:"Вперёд",passTitle:"Сезонный пропуск",
+    passTodo:"TODO: система заданий (задания / опыт / получение). Данные GetPassDataResult уже собраны.",
+    rankedTitle:"Рейтинговый сезон",rankedTodo:"TODO: система событий (ранг / награды / переключатель сезона). Данные GetCompetitiveRankConfigView собраны.",
+    langLabel:"Язык",subMail:"Выдавайте предметы, валюту и письма игроку или всем",subIds:"Поиск по всем ID предметов / оружия / скинов / ящиков / валюты",
+    subPass:"Сезонный пропуск и задания (todo)",subRanked:"Рейтинговый сезон и события (todo)",noPlayer:"Сохранений нет — войдите в игру один раз",
+    sent:"Отправлено",copied:"Скопировано",saved:"Сохранено",failed:"Ошибка",loading:"Загрузка…"},
+  "es":{navMail:"Correo",navIds:"Tabla de ID",navPass:"Pase de temporada",navRanked:"Temporada competitiva",
+    mailTitle:"Enviar correo",scopeOne:"Un jugador",scopeAll:"Todos",recipient:"Destinatario",mailSubject:"Asunto",
+    mailSender:"Remitente",mailBody:"Mensaje",addItem:"Añadir objeto",count:"Cantidad",add:"Añadir",send:"Enviar",
+    saveTitle:"Partida guardada",rawJson:"JSON sin formato (editable)",writeSave:"Guardar",reload:"Recargar",
+    idsTitle:"Búsqueda de ID",kindAll:"Todos",kindItem:"Objetos",kindWeapon:"Armas",kindCrate:"Cajas",
+    kindCurrency:"Moneda",kindWorkshop:"Taller",search:"Buscar",type:"Tipo",name:"Nombre",quality:"Calidad",
+    prev:"Anterior",next:"Siguiente",passTitle:"Pase de temporada",
+    passTodo:"Pendiente: sistema de misiones (misiones / XP / reclamo). Datos de GetPassDataResult ya capturados.",
+    rankedTitle:"Temporada competitiva",rankedTodo:"Pendiente: sistema de eventos (rango / recompensas / interruptor). Datos de GetCompetitiveRankConfigView capturados.",
+    langLabel:"Idioma",subMail:"Entrega objetos, moneda y correo a un jugador o a todos",subIds:"Busca cualquier ID de objeto / arma / skin / caja / moneda",
+    subPass:"Pase de temporada y misiones (pendiente)",subRanked:"Temporada competitiva y eventos (pendiente)",noPlayer:"Aún no hay partidas — entra al juego una vez",
+    sent:"Enviado",copied:"Copiado",saved:"Guardado",failed:"Error",loading:"Cargando…"},
+  "ja":{navMail:"メール",navIds:"ID 表",navPass:"シーズンパス",navRanked:"ランクシーズン",
+    mailTitle:"メール送信",scopeOne:"指定プレイヤー",scopeAll:"全プレイヤー",recipient:"受信者",mailSubject:"件名",
+    mailSender:"送信者",mailBody:"本文",addItem:"アイテム追加",count:"数量",add:"追加",send:"送信",
+    saveTitle:"プレイヤーセーブ",rawJson:"生 JSON（編集可）",writeSave:"書き込み",reload:"再読込",
+    idsTitle:"ID 検索",kindAll:"すべて",kindItem:"アイテム",kindWeapon:"武器",kindCrate:"クレート",
+    kindCurrency:"通貨",kindWorkshop:"ワークショップ",search:"検索",type:"種類",name:"名前",quality:"レア度",
+    prev:"前へ",next:"次へ",passTitle:"シーズンパス",
+    passTodo:"未対応：ミッション開放システム（任務表 / 経験値 / 受取状態）。GetPassDataResult は取得済み。",
+    rankedTitle:"ランクシーズン",rankedTodo:"未対応：イベント開放システム（ランク / 報酬 / シーズン切替）。GetCompetitiveRankConfigView は取得済み。",
+    langLabel:"言語",subMail:"1 人または全員にアイテム・通貨・メールを配布",subIds:"アイテム / 武器 / スキン / クレート / 通貨の ID 検索",
+    subPass:"シーズンパスとミッション（未対応）",subRanked:"ランクシーズンとイベント（未対応）",noPlayer:"セーブがありません。ゲームに一度ログインしてください",
+    sent:"送信しました",copied:"コピーしました",saved:"保存しました",failed:"失敗",loading:"読み込み中…"}
+};
+
+/* ------------------------------------------------------------------ */
+/* 状态                                                                */
+/* ------------------------------------------------------------------ */
+const S = { lang: localStorage.getItem("repubg.lang") || "zh-CN", view: "mail",
+  players: [], pid: 0, save: null, scope: "one", mailItems: [],
+  ids: { q: "", kind: "", page: 0, limit: 50, total: 0 } };
+
+const $ = id => document.getElementById(id);
+const t = k => (I18N[S.lang] && I18N[S.lang][k]) || I18N["zh-CN"][k] || k;
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function toast(msg, kind) {
+  const d = document.createElement("div");
+  d.className = "toast " + (kind || "");
+  d.textContent = msg;
+  $("toast").appendChild(d);
+  setTimeout(() => d.remove(), 4200);
+}
+async function api(path, opt) {
+  const r = await fetch(path, Object.assign({headers: {"Content-Type": "application/json"}}, opt || {}));
+  const txt = await r.text();
+  let body = null;
+  try { body = txt ? JSON.parse(txt) : null; } catch (e) { body = txt; }
+  if (!r.ok) throw new Error((body && body.error) || ("HTTP " + r.status));
+  return body;
+}
+
+/* ------------------------------------------------------------------ */
+/* i18n 应用                                                           */
+/* ------------------------------------------------------------------ */
+function applyI18n() {
+  document.documentElement.lang = S.lang;
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const k = el.getAttribute("data-i18n");
+    const v = t(k);
+    if (v) el.textContent = v;
+  });
+  $("lang").value = S.lang;
+  const subs = {mail: "subMail", ids: "subIds", pass: "subPass", ranked: "subRanked"};
+  const titles = {mail:"navMail", ids:"navIds", pass:"navPass", ranked:"navRanked"};
+  $("viewTitle").textContent = S.view === "game" ? "游戏控制" : t(titles[S.view]);
+  $("viewSub").textContent = S.view === "game" ? "把命令下发给游戏内的原生桥（不需要重启客户端）" : t(subs[S.view]);
+}
+
+/* ------------------------------------------------------------------ */
+/* 视图切换                                                            */
+/* ------------------------------------------------------------------ */
+document.querySelectorAll(".nav").forEach(n => {
+  n.addEventListener("click", () => switchView(n.dataset.view));
+});
+function switchView(v) {
+  S.view = v;
+  document.querySelectorAll(".nav").forEach(n => n.classList.toggle("active", n.dataset.view === v));
+  ["mail", "ids", "pass", "ranked", "game"].forEach(k => $("view-" + k).classList.toggle("hidden", k !== v));
+  applyI18n();
+  if (v === "ids") runIdsSearch(0);
+  if (v === "pass" || v === "ranked") renderSeasonCards();
+}
+
+/* ------------------------------------------------------------------ */
+/* 玩家与存档                                                          */
+/* ------------------------------------------------------------------ */
+async function loadPlayers() {
+  try {
+    const r = await api("/api/v1/players");
+    S.players = r.players || [];
+  } catch (e) { S.players = []; }
+  const sel = $("playerSel");
+  sel.innerHTML = "";
+  if (!S.players.length) {
+    sel.innerHTML = '<option value="0">' + esc(t("noPlayer")) + "</option>";
+    return;
+  }
+  S.players.forEach(p => {
+    const o = document.createElement("option");
+    o.value = p.accountId != null ? p.accountId : p.AccountID;
+    o.textContent = (p.nickname || p.Nickname || "?") + "  #" + o.value;
+    sel.appendChild(o);
+  });
+  const first = Number(sel.options[0].value) || 0;
+  S.pid = S.players.some(p => (p.accountId != null ? p.accountId : p.AccountID) === S.pid) ? S.pid : first;
+  sel.value = String(S.pid);
+  await loadSave();
+}
+
+async function loadSave() {
+  if (!S.pid) { S.save = null; renderSave(); return; }
+  try {
+    S.save = await api("/api/v1/players/" + S.pid);
+  } catch (e) { S.save = null; toast(t("failed") + ": " + e.message, "err"); }
+  renderSave();
+}
+
+const CUR_LABELS = [["bp","BP"],["gcoin","G-Coin"],["credit","Credit"],["scrap","碎片"],["polymer","聚合物"],["blueprint","图纸"],["chestkey","钥匙"]];
+
+function renderSave() {
+  const sv = S.save;
+  const kpi = $("saveKpi"), row = $("curRow"), raw = $("rawJson");
+  if (!sv) { kpi.innerHTML = '<span class="pill">' + esc(t("noPlayer")) + "</span>"; row.innerHTML = ""; raw.value = ""; return; }
+  kpi.innerHTML = '<span class="pill">#' + sv.accountId + " · " + esc(sv.nickname || "") + "</span>" +
+    '<span class="pill">' + esc(t("saveTitle")) + "</span>" +
+    '<span class="pill">mail ' + (sv.mailbox || []).length + "</span>" +
+    '<span class="pill">inv ' + (sv.inventory || []).length + "</span>";
+  const cur = sv.currencies || {};
+  row.innerHTML = CUR_LABELS.map(([k, label]) =>
+    '<div style="flex:1 1 130px"><label class="f">' + label + "</label>" +
+    '<input data-cur="' + k + '" type="number" value="' + (cur[k] || 0) + '"></div>').join("") +
+    '<div style="align-self:flex-end"><button class="btn" id="saveCur">' + esc(t("writeSave")) + "</button></div>";
+  const btn = $("saveCur");
+  if (btn) btn.addEventListener("click", async () => {
+    document.querySelectorAll("[data-cur]").forEach(inp => { sv.currencies[inp.dataset.cur] = Number(inp.value) || 0; });
+    await putSave();
+  });
+  raw.value = JSON.stringify(sv, null, 2);
+}
+
+async function putSave() {
+  if (!S.pid || !S.save) return;
+  try {
+    await api("/api/v1/players/" + S.pid, {method: "PUT", body: JSON.stringify(S.save)});
+    toast(t("saved"), "ok");
+    await loadSave();
+  } catch (e) { toast(t("failed") + ": " + e.message, "err"); }
+}
+
+/* ------------------------------------------------------------------ */
+/* 邮件                                                                */
+/* ------------------------------------------------------------------ */
+$("scopeSeg").addEventListener("click", ev => {
+  const b = ev.target.closest("button"); if (!b) return;
+  S.scope = b.dataset.scope;
+  document.querySelectorAll("#scopeSeg button").forEach(x => x.classList.toggle("on", x === b));
+  $("playerPick").classList.toggle("hidden", S.scope === "all");
+});
+$("playerSel").addEventListener("change", async e => {
+  S.pid = Number(e.target.value) || 0;
+  await loadSave();
+});
+
+function renderMailItems() {
+  const box = $("mailItems");
+  box.innerHTML = S.mailItems.map((it, i) =>
+    '<span class="chip mono">' + esc(it.ItemID) + " ×" + it.Count +
+    ' <button data-rm="' + i + '">×</button></span>').join("");
+  box.querySelectorAll("[data-rm]").forEach(b => b.addEventListener("click", () => {
+    S.mailItems.splice(Number(b.dataset.rm), 1); renderMailItems();
+  }));
+}
+function addMailItem(id, count, name) {
+  id = (id || "").trim();
+  if (!id) return;
+  count = Math.max(1, Number(count) || 1);
+  const hit = S.mailItems.find(x => x.ItemID === id);
+  if (hit) hit.Count += count; else S.mailItems.push({ItemID: id, Count: count, Note: name || ""});
+  renderMailItems();
+}
+
+$("addItemBtn").addEventListener("click", () => {
+  addMailItem($("itemInput").value, $("itemCount").value);
+  $("itemInput").value = "";
+});
+$("itemInput").addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); $("addItemBtn").click(); }
+});
+
+$("sendBtn").addEventListener("click", async () => {
+  const body = {
+    title: $("mTitle").value.trim() || "GM 邮件",
+    body: $("mBody").value,
+    sender: $("mSender").value.trim(),
+    gcoin: Number($("mGcoin").value) || 0,
+    items: S.mailItems.map(x => ({itemId: x.ItemID, count: x.Count}))
+  };
+  const bp = Number($("mBp").value) || 0;
+  try {
+    if (S.scope === "all") {
+      const r = await api("/api/v1/broadcast/mail", {method: "POST", body: JSON.stringify(body)});
+      toast(t("sent") + " ×" + r.sent, "ok");
+    } else {
+      if (!S.pid) throw new Error("no player");
+      if (bp) body.currency = bp;
+      await api("/api/v1/players/" + S.pid + "/mail", {method: "POST", body: JSON.stringify(body)});
+      toast(t("sent"), "ok");
+    }
+    S.mailItems = []; renderMailItems();
+    await loadSave();
+  } catch (e) { toast(t("failed") + ": " + e.message, "err"); }
+});
+
+/* ------------------------------------------------------------------ */
+/* ID 表                                                               */
+/* ------------------------------------------------------------------ */
+async function loadIdsStats() {
+  try {
+    const s = await api("/api/v1/gamedata/stats");
+    $("idsStat").textContent = "index " + (s.total || 0) + " · named " + (s.named || 0);
+  } catch (e) { $("idsStat").textContent = "index —"; }
+}
+async function runIdsSearch(page) {
+  S.ids.page = page == null ? 0 : page;
+  S.ids.q = $("idsQ").value.trim();
+  S.ids.kind = $("idsKind").value;
+  const u = "/api/v1/gamedata/search?q=" + encodeURIComponent(S.ids.q) +
+    "&kind=" + encodeURIComponent(S.ids.kind) + "&limit=" + S.ids.limit + "&page=" + S.ids.page;
+  const body = $("idsBody");
+  body.innerHTML = '<tr><td colspan="5" class="muted">' + esc(t("loading")) + "</td></tr>";
+  try {
+    const r = await api(u);
+    S.ids.total = r.total || 0;
+    $("idsTotal").textContent = "total " + S.ids.total;
+    $("idsPage").textContent = "page " + (S.ids.page + 1) + " / " + Math.max(1, Math.ceil(S.ids.total / S.ids.limit));
+    const rows = (r.items || []).map(it => {
+      const qn = it.qn || "";
+      return '<tr data-id="' + esc(it.id) + '">' +
+        '<td class="mono">' + esc(it.id) + "</td>" +
+        '<td><span class="tag">' + esc(it.kind) + "</span></td>" +
+        "<td>" + esc(it.zh || it.en || "—") + (it.en && it.zh ? ' <span class="muted">' + esc(it.en) + "</span>" : "") + "</td>" +
+        '<td class="q-' + esc(qn) + '">' + esc(qn || "-") + "</td>" +
+        '<td><button class="btn sm" data-add="' + esc(it.id) + '">+</button></td></tr>';
+    }).join("");
+    body.innerHTML = rows || '<tr><td colspan="5" class="muted">—</td></tr>';
+    body.querySelectorAll("[data-add]").forEach(b => b.addEventListener("click", ev => {
+      ev.stopPropagation();
+      addMailItem(b.dataset.add, 1);
+      toast(t("add") + ": " + b.dataset.add, "ok");
+    }));
+    body.querySelectorAll("tr[data-id]").forEach(tr => tr.addEventListener("click", () => {
+      navigator.clipboard && navigator.clipboard.writeText(tr.dataset.id);
+      toast(t("copied") + ": " + tr.dataset.id);
+    }));
+  } catch (e) {
+    body.innerHTML = '<tr><td colspan="5" class="muted">' + esc(e.message) + "</td></tr>";
+  }
+}
+$("idsGo").addEventListener("click", () => runIdsSearch(0));
+$("idsQ").addEventListener("keydown", e => { if (e.key === "Enter") runIdsSearch(0); });
+$("idsKind").addEventListener("change", () => runIdsSearch(0));
+$("idsPrev").addEventListener("click", () => runIdsSearch(Math.max(0, S.ids.page - 1)));
+$("idsNext").addEventListener("click", () => runIdsSearch(S.ids.page + 1));
+
+/* ------------------------------------------------------------------ */
+/* 赛季占位                                                            */
+/* ------------------------------------------------------------------ */
+function renderSeasonCards() {
+  const sv = S.save || {};
+  const prog = sv.progress || {};
+  const season = prog.SeasonId || prog.seasonId || "season.202611";
+  const level = prog.Level || prog.level || 1, xp = prog.Xp || prog.xp || 0, next = prog.NextLevelXp || prog.nextLevelXp || 1000;
+  $("passKpi").innerHTML =
+    '<span class="pill">' + esc(season) + "</span>" +
+    '<span class="pill">eventpassdesc.202611 · PGC 2026</span>' +
+    '<span class="pill">lv ' + level + " / " + xp + " · " + next + " xp</span>" +
+    '<span class="pill">rem 17d</span>';
+  $("rankKpi").innerHTML =
+    '<span class="pill">season.202611</span>' +
+    '<span class="pill">rank —</span>' +
+    '<span class="pill">rewards —</span>';
+}
+
+/* ------------------------------------------------------------------ */
+/* 启动                                                                */
+/* ------------------------------------------------------------------ */
+$("lang").addEventListener("change", e => {
+  S.lang = e.target.value;
+  localStorage.setItem("repubg.lang", S.lang);
+  applyI18n();
+  renderSeasonCards();
+});
+$("reloadSave").addEventListener("click", loadSave);
+$("saveRaw").addEventListener("click", async () => {
+  try {
+    S.save = JSON.parse($("rawJson").value);
+    await putSave();
+  } catch (e) { toast(t("failed") + ": " + e.message, "err"); }
+});
+
+/* ------------------------------------------------------------------ */
+/* 游戏控制                                                            */
+/* ------------------------------------------------------------------ */
+async function gameAction(payload) {
+  const r = await fetch("/api/v1/game/action", {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+function logGame(line) {
+  const el = $("gameLog");
+  const stamp = new Date().toLocaleTimeString();
+  el.textContent = "[" + stamp + "] " + line + "\n" + (el.textContent === "（还没有操作）" ? "" : el.textContent);
+}
+$("btnOffline").addEventListener("click", async () => {
+  try {
+    const j = await gameAction({action: "offline"});
+    logGame("已入队 offline（seq " + j.seq + "）→ 游戏内 2 秒内切到 POBG 菜单，再手动点一次「开始」");
+    toast("已下发：进入 POBG");
+  } catch (e) { logGame("失败：" + e.message); toast("失败：" + e.message, "err"); }
+});
+$("btnJoin").addEventListener("click", async () => {
+  const address = $("joinAddr").value.trim();
+  const mode = $("joinMode").value.trim() || "official";
+  let sid = $("joinSession").value.trim();
+  if (!sid) sid = "repubg-" + Math.random().toString(16).slice(2, 10);
+  try {
+    const j = await gameAction({action: "join", address, modeName: mode, sessionId: sid});
+    logGame("已入队 join → " + address + "（seq " + j.seq + "，sessionId " + sid + "）");
+    toast("已下发 join");
+  } catch (e) { logGame("失败：" + e.message); toast("失败：" + e.message, "err"); }
+});
+$("btnScene").addEventListener("click", async () => {
+  const sceneName = $("sceneName").value.trim() || "Basic";
+  try {
+    const j = await gameAction({action: "scene", sceneName});
+    logGame("已入队 scene → " + sceneName + "（seq " + j.seq + "）");
+    toast("已下发 scene");
+  } catch (e) { logGame("失败：" + e.message); toast("失败：" + e.message, "err"); }
+});
+/* ------------------------------------------------------------------ */
+/* 卡池 / 发物（内测 1.0）                                              */
+/* ------------------------------------------------------------------ */
+function logCrate(line) {
+  const el = $("crateLog");
+  const stamp = new Date().toLocaleTimeString();
+  el.textContent = "[" + stamp + "] " + line + "\n" + (el.textContent === "（还没有操作）" ? "" : el.textContent);
+}
+function curPid() {
+  const pid = S.pid != null ? S.pid : (S.save && S.save.accountId);
+  if (pid == null) throw new Error("先在「玩家存档」里选中一个账号");
+  return pid;
+}
+async function gmGiveItem(itemId, count) {
+  try {
+    const pid = curPid();
+    const r = await api("/api/v1/players/" + encodeURIComponent(pid) + "/items", {
+      method: "POST", body: JSON.stringify({itemId, count})
+    });
+    logCrate("发物品 → #" + pid + " " + itemId + " ×" + count + "（背包 " + r.inventory + " 件）");
+    toast("已发物品：" + itemId);
+  } catch (e) { logCrate("失败：" + e.message); toast("失败：" + e.message, "err"); }
+}
+$("btnCrateLookup").addEventListener("click", async () => {
+  const id = $("crateId").value.trim();
+  try {
+    const r = await api("/api/v1/crates/" + encodeURIComponent(id));
+    const rows = (r.dropTable || []).map(s => {
+      const p = (s.probability * 100).toFixed(4) + "%";
+      const items = (s.items || []).map(it => (it.id || it.Id) + " ×" + (it.amount || it.Amount)).join(" + ");
+      return p + "  ←  " + items;
+    }).join("\n");
+    logCrate(id + " 共 " + (r.dropTable || []).length + " 档：\n" + rows);
+    toast("已读取概率表");
+  } catch (e) { logCrate("失败：" + e.message); toast("失败：" + e.message, "err"); }
+});
+$("btnCrateGive").addEventListener("click", () => gmGiveItem($("crateId").value.trim(), 1));
+$("btnGiveItem").addEventListener("click", () => {
+  const id = $("giveItemId").value.trim();
+  const n = parseInt($("giveItemCount").value, 10) || 1;
+  if (!id) { toast("先填物品 ID", "err"); return; }
+  gmGiveItem(id, n);
+});
+async function gmGiveCur(cur, amt) {
+  try {
+    const pid = curPid();
+    const r = await api("/api/v1/players/" + encodeURIComponent(pid) + "/currency", {
+      method: "POST", body: JSON.stringify({currencyId: cur, amount: amt})
+    });
+    logCrate("发货币 → #" + pid + " " + cur + " 余额 " + r.balance);
+    toast("已改余额：" + cur + " = " + r.balance);
+  } catch (e) { logCrate("失败：" + e.message); toast("失败：" + e.message, "err"); }
+}
+$("btnGiveCur").addEventListener("click", () => {
+  const cur = $("giveCurId").value.trim() || "currencydesc.bp";
+  const amt = parseInt($("giveCurAmount").value, 10);
+  gmGiveCur(cur, isNaN(amt) ? 1000 : amt);
+});
+$("btnQuickGcoin").addEventListener("click", () => gmGiveCur("currencydesc.gcoin", 1000));
+$("btnQuickBp").addEventListener("click", () => gmGiveCur("currencydesc.bp", 10000));
+$("btnQuickPolymers").addEventListener("click", () => gmGiveCur("currencydesc.polymers", 1000));
+$("btnGrantAll").addEventListener("click", async () => {
+  try {
+    const pid = curPid();
+    const r = await api("/api/v1/players/" + encodeURIComponent(pid) + "/grantall", { method: "POST", body: "{}" });
+    logCrate("全皮肤入库 → #" + pid + " 新增 " + r.added + "，跳过 " + r.skipped + "，背包共 " + r.inventory + " 件");
+    toast("全皮肤入库：新增 " + r.added + " / 背包 " + r.inventory);
+  } catch (e) { logCrate("失败：" + e.message); toast("失败：" + e.message, "err"); }
+});
+
+async function loadCurrencies() {
+  try {
+    const r = await api("/api/v1/currencies");
+    const dl = $("curList");
+    if (dl) dl.innerHTML = (r.currencies || []).map(c => '<option value="' + c.currencyId + '"></option>').join("");
+    if ($("curCount")) $("curCount").textContent = "官方货币表 " + (r.count || 0) + " 种";
+  } catch (e) {
+    if ($("curCount")) $("curCount").textContent = "货币表读取失败：" + e.message;
+  }
+}
+
+(async function boot() {
+  applyI18n();
+  await loadPlayers();
+  await loadCurrencies();
+  await loadIdsStats();
+  renderMailItems();
+  renderSeasonCards();
+})();
+</script>
+</body>
+</html>
