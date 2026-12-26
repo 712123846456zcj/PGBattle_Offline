@@ -91,14 +91,19 @@ func (h *host) progressiveStates(sv *player.Save) []map[string]any {
 	out := make([]map[string]any, 0, 160)
 	seen := make(map[string]bool, 160)
 	for _, it := range sv.Inventory {
-		if it.StackID == "" || seen[it.StackID] {
+		if it.StackID == "" {
 			continue
 		}
 		st := h.itemStaticOf(it.ItemID)
 		if st.Progress == nil || len(st.Progress.Data) == 0 {
 			continue
 		}
-		seen[it.StackID] = true
+		// 同一把武器只出一条进度状态（按 ItemDescId 去重）：存档里同一物品可能有多个 stack
+		// （GM 批量发物造成），逐 stack 出状态会让异色槽位/武器卡片重复好几份。
+		if seen[it.ItemID] {
+			continue
+		}
+		seen[it.ItemID] = true
 		out = append(out, progressStateJSON(it, progressLevelOf(sv, it.StackID)))
 	}
 	return out

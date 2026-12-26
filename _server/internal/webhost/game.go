@@ -299,7 +299,14 @@ func equipsPayload(sv *player.Save) map[string]any {
 // invPayload 构造 GetInventory / InventoryInitialized 的 inventoryData。
 func (h *host) invPayload(sv *player.Save) map[string]any {
 	items := make([]map[string]any, 0, len(sv.Inventory))
+	seenItem := make(map[string]bool, len(sv.Inventory))
 	for _, it := range sv.Inventory {
+		// 同一 ItemDescId 只下发第一条 stack（GM 批量发物会在存档里留下多份同物品，
+		// FE 仓库/藏匿处武器页按 stack 逐条渲染 → 同一把武器出现 6 张卡）。
+		if seenItem[it.ItemID] {
+			continue
+		}
+		seenItem[it.ItemID] = true
 		items = append(items, itemJSON(it))
 	}
 	currencies := make([]map[string]any, 0, len(sv.Currencies))
