@@ -313,6 +313,74 @@ func (s *Store) AddMail(id int64, nickname string, m Mail) (*Save, error) {
 	return sv, nil
 }
 
+// DedupeInventory 合并同一 ItemID 的重复 stack。
+//
+// GM 批量发物（source=gm-all）与重复开箱会在背包里留下多条 count=1 的同一件物品，前端把每条栈
+// 都当成一件：渐进武器列表重复 6 份、异色槽位从 3 个变 6 个。这里保留首条、丢弃其余 count==1 的
+// 重复栈，并把 Equips[].ItemStackId 与 Progress["itemLevels"] 的键重映射到保留栈（等级取最大）。
+// count>1 的堆叠型消耗品不参与合并（不同堆叠是不同数量的同一物品）。
+func (sv *Save) DedupeInventory() {
+	if sv == nil || len(sv.Inventory) == 0 {
+		return
+	}
+	firstIdx := make(map[string]int, len(sv.Inventory))
+	remap := make(map[string]string)
+	out := make([]Item, 0, len(sv.Inventory))
+	for _, it := range sv.Inventory {
+		if it.Count > 1 || it.ItemID == "" {
+			out = append(out, it)
+			continue
+		}
+		if idx, ok := firstIdx[it.ItemID]; ok {
+			if it.StackID != "" && it.StackID != out[idx].StackID {
+				remap[it.StackID] = out[idx].StackID
+			}
+			continue
+		}
+		firstIdx[it.ItemID] = len(out)
+		out = append(out, it)
+	}
+	sv.Inventory = out
+	if len(remap) == 0 {
+		return
+	}
+	for k, list := range sv.Equips {
+		for i := range list {
+			if to, ok := remap[list[i].ItemStackId]; ok {
+				list[i].ItemStackId = to
+			}
+		}
+		sv.Equips[k] = list
+	}
+	if sv.Progress != nil {
+		if m, ok := sv.Progress["itemLevels"].(map[string]any); ok {
+			for from, to := range remap {
+				v, has := m[from]
+				if !has {
+					continue
+				}
+				delete(m, from)
+				if cur, hasCur := m[to]; hasCur && levelNum(cur) >= levelNum(v) {
+					continue
+				}
+				m[to] = v
+			}
+		}
+	}
+}
+
+func levelNum(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	case int64:
+		return int(n)
+	}
+	return 0
+}
+
 // NextStackID 生成一个没用过的 stackId。
 func (sv *Save) NextStackID() string {
 	if sv.NextStack <= 0 {

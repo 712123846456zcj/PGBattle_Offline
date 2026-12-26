@@ -59,17 +59,22 @@ func (h *host) seed(sv *player.Save) {
 	if sv.Extras == nil {
 		sv.Extras = map[string]any{}
 	}
-	// 货币按最低值补齐（旧存档也抬到初始额度；花掉以后下次读档又会补满，本地内测就是「钱无限」）。
 	if sv.Currencies == nil {
 		sv.Currencies = map[string]int64{}
+	}
+	// 初始货币只在「首次 seed」时发放一次（见下）。之前放在 seeded 判断之前，
+	// 导致每次 updateSave 都把余额抬回 100 万 → 抽卡/商店花钱后被立刻补满，
+	// 用户看到「扣费没有生效」。现在已 seed 的存档不再补币，花多少扣多少。
+	if v, _ := sv.Extras["seeded"].(bool); v {
+		// 每次读写都在内存里做一次背包去重（同一 ItemID 的重复 count=1 栈只留一条），
+		// 修「GM 全皮肤/重复开箱 → 武器列表与异色槽位翻倍」；下一次 updateSave 自然落盘。
+		sv.DedupeInventory()
+		return
 	}
 	for k, n := range starterCurrencies {
 		if sv.Currencies[k] < n {
 			sv.Currencies[k] = n
 		}
-	}
-	if v, _ := sv.Extras["seeded"].(bool); v {
-		return
 	}
 	// 初始外观直接穿上（大厅 3D 角色与 PartyDataViewChanged.EquipItemDatas 都读这里）。
 	// 先放默认脸/发型/妆容（有 SkinDescId 才会走正常大厅而不是创建角色页）。
@@ -121,7 +126,11 @@ func (h *host) saveForRead() (*player.Save, error) {
 }
 
 // needsCurrencyTopUp 判断存档里的初始货币是否低于 starterCurrencies 的下限。
+// 已 seed 的存档不再补币（补币会把刚花掉的 G-Coin 抬回 100 万，等同「扣费无效」）。
 func needsCurrencyTopUp(sv *player.Save) bool {
+	if v, _ := sv.Extras["seeded"].(bool); v {
+		return false
+	}
 	for k, n := range starterCurrencies {
 		if sv.Currencies[k] < n {
 			return true
@@ -694,29 +703,34 @@ func (h *host) pushInventoryRefresh() {
 
 // ---------- 卡池（开箱 / 出售） ----------
 
+// defaultGoldRate 是 default 模式下每抽的默认出金率（线上原版金档 0.4%~1.5%，百抽无金太常见）。
+const defaultGoldRate = 0.10
+
 // rollOnce 从卡池抽一次（加锁复用 rng）。GM 设了「总抽取模式」时按模式抽（见 crate.RollWithMode）。
+// 每次开箱前先按 gm-crate-mode.json 的 mtime 做一次热重载检查（外部改文件立刻生效）。
 func (h *host) rollOnce(crateID string) ([]crate.Reward, error) {
 	if h.crates == nil {
 		return nil, errors.New("卡池概率表未载入")
 	}
+	h.reloadDrawModeIfChanged()
 	h.rollMu.Lock()
 	defer h.rollMu.Unlock()
 	if h.rng == nil {
 		h.rng = rand.New(rand.NewSource(time.Now().UnixNano()))
 	}
-	return h.crates.RollWithMode(crateID, h.drawMode, h.drawTarget, h.rng)
+	return h.crates.RollWithMode(crateID, h.drawMode, h.drawTarget, h.drawGoldRate, h.rng)
 }
 
-// DrawMode 返回 GM 当前的总抽取模式与指定物品 id（"default", "" 表示按概率）。
-func (h *host) DrawMode() (mode, target string) {
+// DrawMode 返回 GM 当前的总抽取模式、指定物品 id 与出金率（"default", "", 0.10 表示按概率+10% 出金）。
+func (h *host) DrawMode() (mode, target string, goldRate float64) {
 	h.rollMu.Lock()
 	defer h.rollMu.Unlock()
-	return crate.NormalizeDrawMode(h.drawMode), h.drawTarget
+	return crate.NormalizeDrawMode(h.drawMode), h.drawTarget, h.drawGoldRate
 }
 
-// SetDrawMode 设置 GM 总抽取模式（内存态，重启服务端回到 default）。
-// specificgold 必须带 target；其余模式自动忽略 target。
-func (h *host) SetDrawMode(mode, target string) error {
+// SetDrawMode 设置 GM 总抽取模式 + 出金率并落盘（热重载见 reloadDrawModeIfChanged）。
+// specificgold 必须带 target；其余模式自动忽略 target。goldRate 超出 0..1 会被夹到边界。
+func (h *host) SetDrawMode(mode, target string, goldRate float64) error {
 	m := crate.NormalizeDrawMode(mode)
 	target = strings.TrimSpace(target)
 	if m == crate.DrawModeSpecific && target == "" {
@@ -725,11 +739,39 @@ func (h *host) SetDrawMode(mode, target string) error {
 	if m != crate.DrawModeSpecific {
 		target = ""
 	}
+	if goldRate < 0 {
+		goldRate = 0
+	}
+	if goldRate > 1 {
+		goldRate = 1
+	}
 	h.rollMu.Lock()
-	h.drawMode, h.drawTarget = m, target
+	h.drawMode, h.drawTarget, h.drawGoldRate = m, target, goldRate
 	h.rollMu.Unlock()
 	h.saveDrawMode()
-	h.logf("info", "GM 总抽取模式 → %s（指定 %q）", m, target)
+	h.logf("info", "GM 总抽取模式 → %s（指定 %q，出金率 %.1f%%）", m, target, goldRate*100)
+	return nil
+}
+
+// applyDrawMode 只改内存态（不写盘），供热重载使用。
+func (h *host) applyDrawMode(mode, target string, goldRate float64) error {
+	m := crate.NormalizeDrawMode(mode)
+	target = strings.TrimSpace(target)
+	if m == crate.DrawModeSpecific && target == "" {
+		return errors.New("全指定金模式需要填写指定的物品 id")
+	}
+	if m != crate.DrawModeSpecific {
+		target = ""
+	}
+	if goldRate < 0 {
+		goldRate = 0
+	}
+	if goldRate > 1 {
+		goldRate = 1
+	}
+	h.rollMu.Lock()
+	h.drawMode, h.drawTarget, h.drawGoldRate = m, target, goldRate
+	h.rollMu.Unlock()
 	return nil
 }
 
@@ -1002,6 +1044,10 @@ func (h *host) opBuyItem(args []json.RawMessage) json.RawMessage {
 		"ResultCode": 0,
 		"Contraband": map[string]any{"Cards": cards},
 	})
+	// FE 的 G-Coin 余额只在支付成功时靠这条推送刷新（PaymentTransactionFinished 里不带余额，
+	// 也不会触发 GetGCoinExpirationInfo 重拉 → 之前买完卡池 G-Coin 数字不动，冷启动才对）。
+	// Ec 表：GCoinBalanceUpdated:["transactionId","balance","reason"]（三个位置参数）。
+	h.push("GCoinBalanceUpdated", "", fmt.Sprintf("pay-%d", time.Now().UnixNano()), h.gcoinInfoPayload(), "Purchase")
 	h.pushInventoryRefresh()
 	return envOKPayload(map[string]any{"ResultCode": 0})
 }

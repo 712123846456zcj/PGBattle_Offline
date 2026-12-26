@@ -46,8 +46,8 @@ type Deps struct {
 	// DrawCtl 是 GM「总抽取模式」的读写口（webhost.Bridge 实现）。为空时卡池配置侧边栏
 	// 只能看概率表、改不了抽取模式。
 	DrawCtl interface {
-		DrawMode() (mode, target string)
-		SetDrawMode(mode, target string) error
+		DrawMode() (mode, target string, goldRate float64)
+		SetDrawMode(mode, target string, goldRate float64) error
 	}
 }
 

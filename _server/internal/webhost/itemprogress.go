@@ -139,25 +139,36 @@ func (h *host) opProgressItem(args []json.RawMessage) json.RawMessage {
 			return nil
 		}
 		cur := progressLevelOf(sv, stackID)
-		if next != cur+1 {
+		maxLv := spec.MaxLevel
+		if maxLv <= 0 {
+			maxLv = len(spec.Data)
+		}
+		// 允许一次跳多级（累计扣 cur+1..next 的 Requirements）；也兼容逐级调用。
+		if next <= cur || next > maxLv {
 			fail = "bad_level"
 			return nil
 		}
-		lv, ok := spec.Data[strconv.Itoa(next)]
-		if !ok {
-			fail = "no_level_spec"
-			return nil
+		var needPolymers, needSchematics, needBp int
+		for lv := cur + 1; lv <= next; lv++ {
+			specLv, ok := spec.Data[strconv.Itoa(lv)]
+			if !ok {
+				fail = "no_level_spec"
+				return nil
+			}
+			needPolymers += specLv.Requirements.Polymers
+			needSchematics += specLv.Requirements.Schematics
+			needBp += specLv.Requirements.Bp
 		}
-		req := lv.Requirements
-		if sv.Currencies["currencydesc.polymers"] < int64(req.Polymers) ||
-			sv.Currencies["currencydesc.schematics"] < int64(req.Schematics) {
+		if sv.Currencies["currencydesc.polymers"] < int64(needPolymers) ||
+			sv.Currencies["currencydesc.schematics"] < int64(needSchematics) ||
+			(needBp > 0 && sv.Currencies["currencydesc.bp"] < int64(needBp)) {
 			fail = "not_enough_currency"
 			return nil
 		}
-		sv.Currencies["currencydesc.polymers"] -= int64(req.Polymers)
-		sv.Currencies["currencydesc.schematics"] -= int64(req.Schematics)
-		if req.Bp > 0 {
-			sv.Currencies["currencydesc.bp"] -= int64(req.Bp)
+		sv.Currencies["currencydesc.polymers"] -= int64(needPolymers)
+		sv.Currencies["currencydesc.schematics"] -= int64(needSchematics)
+		if needBp > 0 {
+			sv.Currencies["currencydesc.bp"] -= int64(needBp)
 		}
 		setProgressLevelOf(sv, stackID, next)
 		equips = equipsPayload(sv)

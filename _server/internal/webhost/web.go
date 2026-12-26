@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"repubg.local/server/internal/crate"
 	"repubg.local/server/internal/gamedata"
@@ -103,6 +104,11 @@ type host struct {
 	// GM「总抽取模式」：drawMode 见 crate.DrawMode*，drawTarget 只在 specificgold 时用
 	drawMode   string
 	drawTarget string
+	// drawGoldRate：default 模式下的每抽出金率（0..1），见 crate.RollWithGoldRate（默认 0.10）
+	drawGoldRate float64
+	// gm-crate-mode.json 的 mtime（热重载判断，见 drawmode_persist.go）
+	drawModeMtimeMu sync.Mutex
+	drawModeMtime   time.Time
 
 	// 物品静态表（大厅外观用，懒加载）
 	istaticOnce    sync.Once
@@ -162,6 +168,7 @@ func newHost(opt Options) *host {
 			h.logf("info", "卡池概率表已加载：%d 个箱子", t.Count())
 		}
 	}
+	h.drawGoldRate = defaultGoldRate
 	h.loadDrawMode()
 	return h
 }
@@ -646,11 +653,18 @@ func (h *host) writeFile(w http.ResponseWriter, r *http.Request, fp string) {
 		http.NotFound(w, r)
 		return
 	}
-	if ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(fp))); ct != "" {
+	ext := strings.ToLower(filepath.Ext(fp))
+	if ct := mime.TypeByExtension(ext); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
-	if strings.HasSuffix(fp, "index.html") {
+	if ext == ".html" || ext == ".htm" {
 		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		// 静态资源（图片/字体/前端 JS chunk）允许 Coherent 磁盘缓存 1 小时。
+		// 之前只有 Last-Modified、没有 Cache-Control，Chromium 启发式缓存不可控（有的图一直不重新验证，
+		// 改了文件客户端也是旧图）；给 1 小时 max-age：同一次会话里反复进藏匿处/仓库走 CohCache 不再
+		// 逐张 800+ 回源，过了一小时又会带 If-Modified-Since 回来校验（ServeContent 会 304）。
+		w.Header().Set("Cache-Control", "public, max-age=3600")
 	}
 	http.ServeContent(w, r, filepath.Base(fp), st.ModTime(), f)
 }

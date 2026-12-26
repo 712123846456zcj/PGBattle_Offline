@@ -132,15 +132,16 @@ func (a *api) getCrate(w http.ResponseWriter, r *http.Request) {
 
 // ---------- 卡池配置侧边栏：总抽取模式（默认概率 / 全随机金 / 全指定金） ----------
 
-// getCrateMode 读当前 GM 总抽取模式。
+// getCrateMode 读当前 GM 总抽取模式与出金率。
 func (a *api) getCrateMode(w http.ResponseWriter, r *http.Request) {
-	mode, target := crate.DrawModeDefault, ""
+	mode, target, goldRate := crate.DrawModeDefault, "", 0.10
 	if a.DrawCtl != nil {
-		mode, target = a.DrawCtl.DrawMode()
+		mode, target, goldRate = a.DrawCtl.DrawMode()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"mode":     crate.NormalizeDrawMode(mode),
 		"target":   target,
+		"goldRate": goldRate,
 		"editable": a.DrawCtl != nil,
 		"modes": []map[string]any{
 			{"value": crate.DrawModeDefault, "label": "默认概率"},
@@ -150,28 +151,35 @@ func (a *api) getCrateMode(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// setCrateMode 设置 GM 总抽取模式：{"mode":"default|randomgold|specificgold","target":"itemdesc.x"}。
-// 模式存在 host 内存里，改完立刻对 GM 发箱 / 藏匿处购买 / 开箱全部生效；重启服务端回到 default。
+// setCrateMode 设置 GM 总抽取模式：{"mode":"default|randomgold|specificgold","target":"itemdesc.x","goldRate":0.1}。
+// mode/target/goldRate 落盘到 gm-crate-mode.json（重启保留），改完立刻对 GM 发箱 / 藏匿处购买 / 开箱全部生效；
+// 外部直接改该文件也会在下次开箱时热重载（见 webhost.reloadDrawModeIfChanged）。
 func (a *api) setCrateMode(w http.ResponseWriter, r *http.Request) {
 	if a.DrawCtl == nil {
 		writeErr(w, http.StatusServiceUnavailable, "抽取模式通道未初始化")
 		return
 	}
 	var in struct {
-		Mode   string `json:"mode"`
-		Target string `json:"target"`
+		Mode     string   `json:"mode"`
+		Target   string   `json:"target"`
+		GoldRate *float64 `json:"goldRate"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := a.DrawCtl.SetDrawMode(in.Mode, in.Target); err != nil {
+	_, _, curRate := a.DrawCtl.DrawMode()
+	rate := curRate
+	if in.GoldRate != nil {
+		rate = *in.GoldRate
+	}
+	if err := a.DrawCtl.SetDrawMode(in.Mode, in.Target, rate); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	mode, target := a.DrawCtl.DrawMode()
-	a.Log.Infof("GM 设置总抽取模式 mode=%s target=%q", mode, target)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": mode, "target": target})
+	mode, target, goldRate := a.DrawCtl.DrawMode()
+	a.Log.Infof("GM 设置总抽取模式 mode=%s target=%q goldRate=%.1f%%", mode, target, goldRate*100)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": mode, "target": target, "goldRate": goldRate})
 }
 
 // playerNickname 查账号昵称（查不到给空串）。

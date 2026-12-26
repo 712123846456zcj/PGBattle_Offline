@@ -329,14 +329,92 @@ func (c *Crate) GoldSlots() []Slot {
 	return c.Items
 }
 
+// pickWeighted 在给定档位里按 Probability 权重挑一档（权重全为 0 时等概率）。
+func pickWeighted(slots []Slot, rng *rand.Rand) Slot {
+	if len(slots) == 1 {
+		return slots[0]
+	}
+	var total float64
+	for _, s := range slots {
+		if s.Probability > 0 {
+			total += s.Probability
+		}
+	}
+	if total <= 0 {
+		return slots[rng.Intn(len(slots))]
+	}
+	x := rng.Float64() * total
+	var acc float64
+	for _, s := range slots {
+		if s.Probability <= 0 {
+			continue
+		}
+		acc += s.Probability
+		if x <= acc {
+			return s
+		}
+	}
+	return slots[len(slots)-1]
+}
+
+// RollWithGoldRate 默认概率模式下的「出金率提升」：
+//   - goldRate<=0 或池里没有金档 → 直接走 Roll（原版概率）；
+//   - 否则先掷一枚 goldRate 的硬币：命中就在金档里按原概率权重挑一档；
+//     没命中就在非金档里按原概率权重挑一档（各档相对比例保持原样）。
+//
+// 线上原版金档总概率常在 0.4%~1.5%，百抽无金太常见；GM 侧可以用 goldRate 把每抽出金率
+// 抬到合适水平（默认 0.10，即 10%），且不改动概率表文件。
+func (t *Table) RollWithGoldRate(itemDescID string, goldRate float64, rng *rand.Rand) ([]Reward, error) {
+	c := t.Get(itemDescID)
+	if c == nil {
+		return nil, fmt.Errorf("未知的箱子 id: %s", itemDescID)
+	}
+	if goldRate <= 0 || len(c.Items) == 0 {
+		return t.Roll(itemDescID, rng)
+	}
+	if goldRate > 1 {
+		goldRate = 1
+	}
+	var gold, normal []Slot
+	for _, s := range c.Items {
+		isGold := false
+		for _, r := range s.ItemList {
+			if IsGoldReward(r) {
+				isGold = true
+				break
+			}
+		}
+		if isGold {
+			gold = append(gold, s)
+		} else {
+			normal = append(normal, s)
+		}
+	}
+	if len(gold) == 0 {
+		return t.Roll(itemDescID, rng)
+	}
+	var chosen Slot
+	switch {
+	case len(normal) == 0:
+		chosen = pickWeighted(gold, rng)
+	case rng.Float64() < goldRate:
+		chosen = pickWeighted(gold, rng)
+	default:
+		chosen = pickWeighted(normal, rng)
+	}
+	out := make([]Reward, 0, len(chosen.ItemList))
+	out = append(out, chosen.ItemList...)
+	return out, nil
+}
+
 // RollWithMode 按 GM 的「总抽取模式」抽一次：
-//   - default    → 同 Roll（按概率）；
+//   - default    → RollWithGoldRate（goldRate<=0 时等同 Roll 原版概率）；
 //   - randomgold → 在 GoldSlots() 里等概率随机挑一档；
 //   - specificgold → 抽 Target 这件物品：它在本池的某档里就发那一整档；不在池里就单独发这一件（x1）。
-func (t *Table) RollWithMode(itemDescID, mode, target string, rng *rand.Rand) ([]Reward, error) {
+func (t *Table) RollWithMode(itemDescID, mode, target string, goldRate float64, rng *rand.Rand) ([]Reward, error) {
 	m := NormalizeDrawMode(mode)
 	if m == DrawModeDefault {
-		return t.Roll(itemDescID, rng)
+		return t.RollWithGoldRate(itemDescID, goldRate, rng)
 	}
 	c := t.Get(itemDescID)
 	if c == nil {
