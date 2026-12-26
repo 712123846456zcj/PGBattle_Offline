@@ -213,6 +213,168 @@ func (t *Table) Roll(itemDescID string, rng *rand.Rand) ([]Reward, error) {
 	return out, nil
 }
 
+// ---------- GM 抽取模式（总开关，影响所有开箱入口：GM 发箱 / 藏匿处购买 / 开箱） ----------
+
+// 抽取模式取值（GM 页面下拉框）。
+const (
+	DrawModeDefault    = "default"      // 默认：按概率表掷骰
+	DrawModeRandomGold = "randomgold"   // 全随机金：每次必出该池的「金」档（多档金时随机挑一档）
+	DrawModeSpecific   = "specificgold" // 全指定金：每次必出指定物品 id（Target）
+)
+
+// NormalizeDrawMode 把外部输入归一化成已知模式；未知值回落 default。
+func NormalizeDrawMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case DrawModeRandomGold:
+		return DrawModeRandomGold
+	case DrawModeSpecific:
+		return DrawModeSpecific
+	default:
+		return DrawModeDefault
+	}
+}
+
+// qualityRank 给品质排序（越稀有越大），用于「池里没有传奇/终极时退而求其次挑最高品质档」。
+func qualityRank(q string) int {
+	switch strings.ToLower(strings.TrimSpace(q)) {
+	case "ultimate":
+		return 6
+	case "mythic":
+		return 5
+	case "legendary":
+		return 4
+	case "epic":
+		return 3
+	case "elite":
+		return 2
+	case "rare":
+		return 1
+	case "special":
+		return 0
+	}
+	return -1
+}
+
+// IsGoldReward 判断一件奖励是不是「金」（头奖）：
+// 品质 legendary / mythic / ultimate，或预览类别 PROGRESSIVE（渐进枪皮）/ CHROMA（炫彩）；
+// 货币永远不算金。
+func IsGoldReward(r Reward) bool {
+	if r.ID == "" || strings.HasPrefix(r.ID, "currencydesc.") {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(r.Quality)) {
+	case "legendary", "mythic", "ultimate":
+		return true
+	}
+	switch strings.ToUpper(strings.TrimSpace(r.PreviewCategory)) {
+	case "PROGRESSIVE", "CHROMA":
+		return true
+	}
+	return false
+}
+
+// slotRank 取一档里所有奖励的最高品质序号（跳过货币）。
+func slotRank(s Slot) int {
+	best := -1
+	for _, r := range s.ItemList {
+		if strings.HasPrefix(r.ID, "currencydesc.") {
+			continue
+		}
+		if rk := qualityRank(r.Quality); rk > best {
+			best = rk
+		}
+	}
+	return best
+}
+
+// GoldSlots 返回某箱的「金」档（保持档位表里的顺序）：
+//  1. 含金奖励（传奇/终极/渐进/炫彩）的档位；
+//  2. 池里一个金都没有时，退到品质最高的那几档；
+//  3. 再没有就退回主物品档 MainItem；MainItem 也空就返回全部档位。
+func (c *Crate) GoldSlots() []Slot {
+	if c == nil {
+		return nil
+	}
+	var gold []Slot
+	for _, s := range c.Items {
+		for _, r := range s.ItemList {
+			if IsGoldReward(r) {
+				gold = append(gold, s)
+				break
+			}
+		}
+	}
+	if len(gold) > 0 {
+		return gold
+	}
+	best := -1
+	for _, s := range c.Items {
+		if rk := slotRank(s); rk > best {
+			best = rk
+		}
+	}
+	if best >= 0 {
+		for _, s := range c.Items {
+			if slotRank(s) == best {
+				gold = append(gold, s)
+			}
+		}
+		if len(gold) > 0 {
+			return gold
+		}
+	}
+	if len(c.MainItem.ItemList) > 0 {
+		return []Slot{c.MainItem}
+	}
+	return c.Items
+}
+
+// RollWithMode 按 GM 的「总抽取模式」抽一次：
+//   - default    → 同 Roll（按概率）；
+//   - randomgold → 在 GoldSlots() 里等概率随机挑一档；
+//   - specificgold → 抽 Target 这件物品：它在本池的某档里就发那一整档；不在池里就单独发这一件（x1）。
+func (t *Table) RollWithMode(itemDescID, mode, target string, rng *rand.Rand) ([]Reward, error) {
+	m := NormalizeDrawMode(mode)
+	if m == DrawModeDefault {
+		return t.Roll(itemDescID, rng)
+	}
+	c := t.Get(itemDescID)
+	if c == nil {
+		return nil, fmt.Errorf("未知的箱子 id: %s", itemDescID)
+	}
+	if m == DrawModeRandomGold {
+		slots := c.GoldSlots()
+		if len(slots) == 0 {
+			return t.Roll(itemDescID, rng)
+		}
+		s := slots[rng.Intn(len(slots))]
+		out := make([]Reward, 0, len(s.ItemList))
+		out = append(out, s.ItemList...)
+		return out, nil
+	}
+	// specificgold
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return nil, errors.New("全指定金模式需要填写指定的物品 id")
+	}
+	for _, s := range c.Items {
+		for _, r := range s.ItemList {
+			if strings.EqualFold(r.ID, target) {
+				out := make([]Reward, 0, len(s.ItemList))
+				out = append(out, s.ItemList...)
+				return out, nil
+			}
+		}
+	}
+	if len(c.MainItem.ItemList) > 0 && strings.EqualFold(c.MainItem.ItemList[0].ID, target) {
+		out := make([]Reward, 0, len(c.MainItem.ItemList))
+		out = append(out, c.MainItem.ItemList...)
+		return out, nil
+	}
+	// 不在本池：直接发这一件（数量 1），方便 GM 指定任意皮肤
+	return []Reward{{ID: target, Amount: 1}}, nil
+}
+
 // DropTable 返回某箱的概率表文本（给 GM 页面看）。
 func (t *Table) DropTable(itemDescID string) []map[string]any {
 	c := t.Get(itemDescID)

@@ -152,6 +152,15 @@ func (h *host) salesDynamic() []map[string]any {
 			seenContraband[key] = true
 		}
 		price := salesPrice(r.Quality) * r.ProductAmount
+		limit := 1
+		if r.hasFeature("contraband") {
+			// 藏匿处卡池：单抽 200 G-Coin、十连 2000 G-Coin（同一销售项按 ProductAmount 分 1/10）。
+			// 之前用 salesPrice(Quality)（epic=500）算出来 500/5000，和客户端界面标价对不上。
+			// LimitPerAccount=1 会让 FE 的 getMaxQuantity 把数量锁死在 1，单抽的 +/- 步进点不动，
+			// 所以卡池条目放开到 99。
+			price = 200 * r.ProductAmount
+			limit = 99
+		}
 		out = append(out, map[string]any{
 			"SalesItemId": r.SalesItemId,
 			"Prices": map[string]any{
@@ -166,7 +175,7 @@ func (h *host) salesDynamic() []map[string]any {
 				}},
 			},
 			"DisplayOrder": map[string]any{"Order": len(out) + 1},
-			"BuyLimits":    map[string]any{"LimitPerAccount": 1, "AccountBoughtCount": 0},
+			"BuyLimits":    map[string]any{"LimitPerAccount": limit, "AccountBoughtCount": 0},
 		})
 	}
 	return out

@@ -95,6 +95,22 @@ func (b Bridge) Enqueue(cmd map[string]any) (int, error) {
 	return seq, nil
 }
 
+// DrawMode 读当前 GM 总抽取模式与指定物品 id（给 httpapi 的卡池配置侧边栏用）。
+func (b Bridge) DrawMode() (string, string) {
+	if b.h == nil {
+		return "default", ""
+	}
+	return b.h.DrawMode()
+}
+
+// SetDrawMode 设置 GM 总抽取模式（default / randomgold / specificgold + target）。
+func (b Bridge) SetDrawMode(mode, target string) error {
+	if b.h == nil {
+		return fmt.Errorf("命令通道未初始化")
+	}
+	return b.h.SetDrawMode(mode, target)
+}
+
 // serveCmd 处理命令通道。GET 取命令，POST 压命令。
 func (h *host) serveCmd(w http.ResponseWriter, r *http.Request) {
 	if !isLocalRequest(r) {

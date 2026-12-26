@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 
+	"repubg.local/server/internal/crate"
 	"repubg.local/server/internal/player"
 )
 
@@ -78,9 +79,30 @@ func (a *api) listCrates(w http.ResponseWriter, r *http.Request) {
 			"salesItemId": c.SalesItemId,
 			"slots":       len(c.Items),
 			"mainItem":    len(c.MainItem.ItemList),
+			"mainItemId":  mainRewardField(c, "id"),
+			"mainName":    mainRewardField(c, "name"),
+			"mainQuality": mainRewardField(c, "quality"),
+			"goldSlots":   len(c.GoldSlots()),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"count": len(out), "crates": out})
+}
+
+// mainRewardField 取某箱 MainItem 第一件奖励的 id / name / quality（中文名在 name 里）。
+func mainRewardField(c *crate.Crate, field string) string {
+	if c == nil || len(c.MainItem.ItemList) == 0 {
+		return ""
+	}
+	r := c.MainItem.ItemList[0]
+	switch field {
+	case "id":
+		return r.ID
+	case "name":
+		return r.Name
+	case "quality":
+		return r.Quality
+	}
+	return ""
 }
 
 func (a *api) getCrate(w http.ResponseWriter, r *http.Request) {
@@ -104,7 +126,52 @@ func (a *api) getCrate(w http.ResponseWriter, r *http.Request) {
 		"mainItem":    c.MainItem,
 		"dropTable":   a.Crates.DropTable(id),
 		"slots":       c.Items,
+		"goldSlots":   len(c.GoldSlots()),
 	})
+}
+
+// ---------- 卡池配置侧边栏：总抽取模式（默认概率 / 全随机金 / 全指定金） ----------
+
+// getCrateMode 读当前 GM 总抽取模式。
+func (a *api) getCrateMode(w http.ResponseWriter, r *http.Request) {
+	mode, target := crate.DrawModeDefault, ""
+	if a.DrawCtl != nil {
+		mode, target = a.DrawCtl.DrawMode()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"mode":     crate.NormalizeDrawMode(mode),
+		"target":   target,
+		"editable": a.DrawCtl != nil,
+		"modes": []map[string]any{
+			{"value": crate.DrawModeDefault, "label": "默认概率"},
+			{"value": crate.DrawModeRandomGold, "label": "全随机金"},
+			{"value": crate.DrawModeSpecific, "label": "全指定金"},
+		},
+	})
+}
+
+// setCrateMode 设置 GM 总抽取模式：{"mode":"default|randomgold|specificgold","target":"itemdesc.x"}。
+// 模式存在 host 内存里，改完立刻对 GM 发箱 / 藏匿处购买 / 开箱全部生效；重启服务端回到 default。
+func (a *api) setCrateMode(w http.ResponseWriter, r *http.Request) {
+	if a.DrawCtl == nil {
+		writeErr(w, http.StatusServiceUnavailable, "抽取模式通道未初始化")
+		return
+	}
+	var in struct {
+		Mode   string `json:"mode"`
+		Target string `json:"target"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := a.DrawCtl.SetDrawMode(in.Mode, in.Target); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	mode, target := a.DrawCtl.DrawMode()
+	a.Log.Infof("GM 设置总抽取模式 mode=%s target=%q", mode, target)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": mode, "target": target})
 }
 
 // playerNickname 查账号昵称（查不到给空串）。

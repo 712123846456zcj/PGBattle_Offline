@@ -100,6 +100,9 @@ type host struct {
 	// 卡池掷骰
 	rollMu sync.Mutex
 	rng    *rand.Rand
+	// GM「总抽取模式」：drawMode 见 crate.DrawMode*，drawTarget 只在 specificgold 时用
+	drawMode   string
+	drawTarget string
 
 	// 物品静态表（大厅外观用，懒加载）
 	istaticOnce    sync.Once
@@ -109,6 +112,9 @@ type host struct {
 
 	// 待推送 PartyDataViewChanged（票据 / 外观变化时置位，WS 回包后 flush）
 	partyDirty atomic.Bool
+
+	// 待推送 LobbyCustomizeInitialized（3D 大厅场景 Solo/DuoOrSquad 的开关，见 lobbycustomize.go）
+	lobbyCustomizeDirty atomic.Bool
 }
 
 // newCorr 生成一个形似 UUID 的相关 ID，前端只当日志字段用。
@@ -156,6 +162,7 @@ func newHost(opt Options) *host {
 			h.logf("info", "卡池概率表已加载：%d 个箱子", t.Count())
 		}
 	}
+	h.loadDrawMode()
 	return h
 }
 

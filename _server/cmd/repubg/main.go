@@ -199,6 +199,7 @@ func run(cfgDir, gameOverride, apiOverride string) error {
 			Crates:   crates,
 			WebDir:   webDir,
 			Bridge:   bridge,
+			DrawCtl:  bridge,
 		})
 		go func() { wg <- httpapi.Serve(ctx, cfg.Server.APIBind, h, log) }()
 		listeners++

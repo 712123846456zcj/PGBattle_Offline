@@ -50,6 +50,8 @@ var starterCurrencies = map[string]int64{
 	"currencydesc.gcoin":    1000000,
 	"currencydesc.scrap":    120000,
 	"currencydesc.polymers": 40000,
+	// 图纸：升阶（ProgressItem）每级要 2~6 张，缺了前端 isUpgradableCurrency 直接判假 → 不出「升阶」按钮。
+	"currencydesc.schematics": 50,
 }
 
 // seed 给一份新存档补齐初始物品与货币（幂等，靠 Extras["seeded"] 标记）。
@@ -440,6 +442,12 @@ func (h *host) dynamicResult(method string, args []json.RawMessage, corr string)
 	case "cancelmatch", "cancelmatchbypartyid":
 		return h.opCancelMatch()
 
+	case "getallitemprogressuserstates":
+		// 渐进武器进度（升阶用）：见 itemprogress.go。
+		return h.opGetAllItemProgressUserStates()
+	case "progressitem":
+		return h.opProgressItem(args)
+
 	case "equipitem":
 		return h.opEquip(args)
 	case "unequipitem":
@@ -456,6 +464,8 @@ func (h *host) dynamicResult(method string, args []json.RawMessage, corr string)
 		return envOKPayload([]any{})
 	case "changeequipslot":
 		return h.opChangeEquipSlot(args)
+	case "changeequipedcustomlobby":
+		return h.opChangeEquipedCustomLobby(args)
 	case "changecharacterequips":
 		return h.opChangeCharacterEquips(args)
 	case "setactionslots":
@@ -677,7 +687,7 @@ func (h *host) pushInventoryRefresh() {
 
 // ---------- 卡池（开箱 / 出售） ----------
 
-// rollOnce 从卡池抽一次（加锁复用 rng）。
+// rollOnce 从卡池抽一次（加锁复用 rng）。GM 设了「总抽取模式」时按模式抽（见 crate.RollWithMode）。
 func (h *host) rollOnce(crateID string) ([]crate.Reward, error) {
 	if h.crates == nil {
 		return nil, errors.New("卡池概率表未载入")
@@ -687,7 +697,33 @@ func (h *host) rollOnce(crateID string) ([]crate.Reward, error) {
 	if h.rng == nil {
 		h.rng = rand.New(rand.NewSource(time.Now().UnixNano()))
 	}
-	return h.crates.Roll(crateID, h.rng)
+	return h.crates.RollWithMode(crateID, h.drawMode, h.drawTarget, h.rng)
+}
+
+// DrawMode 返回 GM 当前的总抽取模式与指定物品 id（"default", "" 表示按概率）。
+func (h *host) DrawMode() (mode, target string) {
+	h.rollMu.Lock()
+	defer h.rollMu.Unlock()
+	return crate.NormalizeDrawMode(h.drawMode), h.drawTarget
+}
+
+// SetDrawMode 设置 GM 总抽取模式（内存态，重启服务端回到 default）。
+// specificgold 必须带 target；其余模式自动忽略 target。
+func (h *host) SetDrawMode(mode, target string) error {
+	m := crate.NormalizeDrawMode(mode)
+	target = strings.TrimSpace(target)
+	if m == crate.DrawModeSpecific && target == "" {
+		return errors.New("全指定金模式需要填写指定的物品 id")
+	}
+	if m != crate.DrawModeSpecific {
+		target = ""
+	}
+	h.rollMu.Lock()
+	h.drawMode, h.drawTarget = m, target
+	h.rollMu.Unlock()
+	h.saveDrawMode()
+	h.logf("info", "GM 总抽取模式 → %s（指定 %q）", m, target)
+	return nil
 }
 
 // grantReward 把一次抽奖结果写进存档：itemdesc → 物品，currencydesc → 货币。
@@ -849,7 +885,8 @@ func (h *host) opOpenCratesMany(args []json.RawMessage, corr string) json.RawMes
 //
 // 藏匿处（contraband）的销售项 Product 就是卡池箱子 ItemDescId：购买即开箱。
 // 成功后推 PaymentTransactionFinished（params 只有 result 一个字段，
-// FE 读 result.ResultCode===200 后走 result.Contraband.Cards → 跳 contrabandresult 页）。
+// FE 枚举 _Ci（main.js 4513870）里 Success=0（不是 200！200 会走 default 分支弹购买失败框），
+// FE 读 result.ResultCode===0 后走 result.Contraband.Cards → 跳 contrabandresult 页）。
 func (h *host) opBuyItem(args []json.RawMessage) json.RawMessage {
 	salesID := argText(args, 0)
 	currency := strings.ToLower(strings.TrimSpace(argText(args, 1)))
@@ -877,6 +914,9 @@ func (h *host) opBuyItem(args []json.RawMessage) json.RawMessage {
 		total = 500
 	}
 	price := salesPrice(row.Quality) * total
+	if row.hasFeature("contraband") {
+		price = 200 * total // 藏匿处：单抽 200 / 十连 2000 G-Coin
+	}
 	cards := make([]map[string]any, 0, total)
 	_, err := h.updateSave(func(sv *player.Save) error {
 		if sv.Currencies == nil {
@@ -894,17 +934,51 @@ func (h *host) opBuyItem(args []json.RawMessage) json.RawMessage {
 			}
 			card := map[string]any{
 				"CrateId":     row.ItemDescId,
-				"Grade":       0,
+				"Grade":       10, // 默认铜卡（FE 枚举 QWR：NotApplicable 0 / Bronze 10 / Silver 20 / Gold 30）
 				"IsBonus":     false,
 				"IsCelebrate": false,
 			}
+			bestGrade := 0
+			gotItem := false
 			for _, rw := range rewards {
+				// 首抽判定要在 grantReward 之前看：背包里还没有这件 → 首获 → IsCelebrate（出金/首次动画）。
+				firstTime := true
+				for _, owned := range sv.Inventory {
+					if owned.ItemID == rw.ID {
+						firstTime = false
+						break
+					}
+				}
 				it, isItem, curID, amt := h.grantReward(sv, rw)
 				if isItem {
-					card["AddedItem"] = itemJSON(it)
+					// 一张卡只有 AddedItem + AddedCurrency 两个槽：优先留品质最高的物品。
+					q := h.itemStaticOf(rw.ID).Quality
+					g := 10
+					if q >= 9 {
+						g = 30
+					} else if q == 8 {
+						g = 20
+					}
+					if !gotItem || g > bestGrade {
+						card["AddedItem"] = itemJSON(it)
+						gotItem = true
+					}
+					if firstTime && h.itemStaticOf(rw.ID).Progress != nil {
+						card["IsCelebrate"] = true
+					}
+					if g > bestGrade {
+						bestGrade = g
+					}
 				} else {
-					card["AddedCurrency"] = map[string]any{"CurrencyDescId": curID, "Count": amt}
+					// FE getReceivedCards 会丢掉只有 scrap 的卡（scrap 单独累计），
+					// 只放 scraps 的话十连 10 抽只剩 8 格。所以非 scrap 货币优先占 AddedCurrency 槽。
+					if curID != "currencydesc.scrap" || card["AddedCurrency"] == nil {
+						card["AddedCurrency"] = map[string]any{"CurrencyDescId": curID, "Count": amt}
+					}
 				}
+			}
+			if bestGrade > 0 {
+				card["Grade"] = bestGrade
 			}
 			cards = append(cards, card)
 		}
@@ -915,14 +989,14 @@ func (h *host) opBuyItem(args []json.RawMessage) json.RawMessage {
 		return envErrPayload("buy_item_failed", err.Error())
 	}
 	h.logf("info", "购买 %s（%s）×%d 花费 %d G-Coin → %d 张结果卡", salesID, row.ItemDescId, total, price, len(cards))
+	// 注意：void call 的位置参数必须与 FE 的 Ec 表一致（PaymentTransactionFinished:["result"]），
+	// 也就是把 result 对象本身作为唯一参数传进去，不能再包一层 {"result": ...}。
 	h.push("PaymentTransactionFinished", "", map[string]any{
-		"result": map[string]any{
-			"ResultCode": 200,
-			"Contraband": map[string]any{"Cards": cards},
-		},
+		"ResultCode": 0,
+		"Contraband": map[string]any{"Cards": cards},
 	})
 	h.pushInventoryRefresh()
-	return envOKPayload(map[string]any{"ResultCode": 200})
+	return envOKPayload(map[string]any{"ResultCode": 0})
 }
 
 // opSellItem 出售：inventory@InventoryUserApi@SellItem(itemStackId)

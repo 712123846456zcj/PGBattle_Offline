@@ -55,8 +55,10 @@ func (h *host) serveWS(w http.ResponseWriter, r *http.Request) {
 
 	c := &wsConn{conn: conn}
 	h.addConn(c)
-	// 连上后第一帧业务调用回包完毕就会推一次 PartyDataViewChanged（大厅主区渲染依赖它）。
+	// 连上后第一帧业务调用回包完毕就会推一次 PartyDataViewChanged（大厅主区渲染依赖它）
+	// 与 LobbyCustomizeInitialized（3D 大厅场景 Solo/DuoOrSquad 依赖它）。
 	h.markPartyPush()
+	h.markLobbyCustomizePush()
 
 	// 握手后立刻下发 ConnectionAccepted，把前端从 connected 推到 accepted。
 	acc := []byte(h.acceptedFrame())
@@ -153,8 +155,9 @@ func (h *host) wsLoop(c *wsConn, br *bufio.Reader, remote string) {
 		}
 		h.logf("info", "ws 回包 方法=%s -> %s", method, clip(reply, 260))
 
-		// 回包之后再把待推送的 partyDataView 发出去（首帧后必推一次）。
+		// 回包之后再把待推送的 partyDataView / LobbyCustomizeInitialized 发出去（首帧后必推一次）。
 		h.flushPartyPush()
+		h.flushLobbyCustomizePush()
 	}
 	h.logf("info", "ws 断开 %s，共 %d 帧", remote, frames)
 }

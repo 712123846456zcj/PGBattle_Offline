@@ -65,6 +65,18 @@
   .q-rare{color:#4f9bff}.q-uncommon{color:#5fbf7f}.q-common{color:#b9b9b9}.q-ultra{color:#ff7ac2}
   .muted{color:var(--muted)}
   .list{max-height:360px;overflow:auto;border:1px solid var(--border);border-radius:9px}
+  /* 卡池配置侧边栏 */
+  .crate-grid{display:grid;grid-template-columns:minmax(280px,340px) 1fr;gap:14px;align-items:start}
+  .crate-grid .list{max-height:70vh}
+  .crate-item{padding:9px 11px;border-bottom:1px solid #303030;cursor:pointer;font-size:12.5px}
+  .crate-item:hover{background:#313131}
+  .crate-item.on{background:#3a3324;box-shadow:inset 3px 0 0 var(--accent)}
+  .crate-item .nm{color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+  .slot-row{display:flex;gap:10px;padding:7px 10px;border-bottom:1px solid #303030;font-size:12.5px;align-items:flex-start;cursor:pointer}
+  .slot-row:hover{background:#313131}
+  .slot-row.gold{background:#2b2617}
+  .slot-row .p{flex:0 0 118px;color:#e0a33a;font-family:ui-monospace,Consolas,monospace}
+  .slot-row .r{flex:1;min-width:0}
   .hint{font-size:12px;color:var(--muted);margin-top:8px}
   .pill{display:inline-flex;gap:6px;align-items:center;background:#1e1e1e;border:1px solid var(--border);
     border-radius:999px;padding:5px 11px;font-size:12px}
@@ -104,6 +116,10 @@
   <div class="nav" data-view="game">
     <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 12h3m-1.5-1.5v3M16 11h.01M18 13h.01"/></svg>
     <span>游戏控制</span>
+  </div>
+  <div class="nav" data-view="crates">
+    <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 8.5L12 4l8.5 4.5L12 13z"/><path d="M3.5 8.5v7L12 20l8.5-4.5v-7"/><path d="M12 13v7"/></svg>
+    <span>卡池配置</span>
   </div>
   <div class="spacer"></div>
   <div class="langbox">
@@ -320,6 +336,43 @@
       </div>
     </section>
 
+    <!-- ============ 卡池配置 ============ -->
+    <section id="view-crates" class="hidden">
+      <div class="card">
+        <h2>总抽取模式</h2>
+        <p class="hint">对全部开箱入口生效（GM 发箱 / 库存开箱 / 藏匿处购买）。模式存在服务端内存里，改完立刻生效；重启服务端回到「默认概率」。</p>
+        <div class="row">
+          <div style="flex:0 0 240px">
+            <label class="f">抽取模式</label>
+            <select id="drawMode">
+              <option value="default">默认概率（按官方概率表）</option>
+              <option value="randomgold">全随机金（每抽必出金档，随机挑一档）</option>
+              <option value="specificgold">全指定金（每抽必出指定物品 id）</option>
+            </select>
+          </div>
+          <div class="grow" id="drawTargetWrap">
+            <label class="f">指定物品 id（全指定金时生效）</label>
+            <input id="drawTarget" class="mono" placeholder="itemdesc.12012001">
+          </div>
+          <div style="align-self:flex-end"><button class="btn primary" id="btnSaveDrawMode">保存模式</button></div>
+        </div>
+        <p class="hint" id="drawModeNow">当前：—</p>
+      </div>
+
+      <div class="card" style="max-width:100%">
+        <h2>卡池奖励配置 <span class="muted" id="crateCount"></span></h2>
+        <div class="row">
+          <div class="grow"><input id="crateFilter" placeholder="按箱子 id / 主物品名 / 主物品 id 过滤，例 14100006 / Beryl / 渐进"></div>
+          <span class="hint" id="crateListHint"></span>
+        </div>
+        <div class="crate-grid">
+          <div class="list" id="crateList"></div>
+          <div class="list" id="crateSlots"><div class="hint" style="padding:12px">从左边选一个卡池查看档位与奖励明细</div></div>
+        </div>
+        <p class="hint">金色底 = 该池的「金」档（渐进/炫彩/传奇/终极）。点任意一档会把它的主物品 id 填进上方「指定物品 id」。</p>
+      </div>
+    </section>
+
   </div>
 </main>
 <div id="toast"></div>
@@ -409,6 +462,7 @@ const I18N = {
 /* ------------------------------------------------------------------ */
 const S = { lang: localStorage.getItem("repubg.lang") || "zh-CN", view: "mail",
   players: [], pid: 0, save: null, scope: "one", mailItems: [],
+  crates: [], crateSel: "",
   ids: { q: "", kind: "", page: 0, limit: 50, total: 0 } };
 
 const $ = id => document.getElementById(id);
@@ -442,10 +496,12 @@ function applyI18n() {
     if (v) el.textContent = v;
   });
   $("lang").value = S.lang;
-  const subs = {mail: "subMail", ids: "subIds", pass: "subPass", ranked: "subRanked"};
-  const titles = {mail:"navMail", ids:"navIds", pass:"navPass", ranked:"navRanked"};
+  const subs = {mail: "subMail", ids: "subIds", pass: "subPass", ranked: "subRanked", crates: "卡池配置"};
+  const titles = {mail:"navMail", ids:"navIds", pass:"navPass", ranked:"navRanked", crates:"卡池配置"};
   $("viewTitle").textContent = S.view === "game" ? "游戏控制" : t(titles[S.view]);
-  $("viewSub").textContent = S.view === "game" ? "把命令下发给游戏内的原生桥（不需要重启客户端）" : t(subs[S.view]);
+  $("viewSub").textContent = S.view === "game" ? "把命令下发给游戏内的原生桥（不需要重启客户端）"
+    : S.view === "crates" ? "查看每个卡池的奖励配置，设置 GM 总抽取模式（默认概率 / 全随机金 / 全指定金）"
+    : t(subs[S.view]);
 }
 
 /* ------------------------------------------------------------------ */
@@ -457,10 +513,11 @@ document.querySelectorAll(".nav").forEach(n => {
 function switchView(v) {
   S.view = v;
   document.querySelectorAll(".nav").forEach(n => n.classList.toggle("active", n.dataset.view === v));
-  ["mail", "ids", "pass", "ranked", "game"].forEach(k => $("view-" + k).classList.toggle("hidden", k !== v));
+  ["mail", "ids", "pass", "ranked", "game", "crates"].forEach(k => $("view-" + k).classList.toggle("hidden", k !== v));
   applyI18n();
   if (v === "ids") runIdsSearch(0);
   if (v === "pass" || v === "ranked") renderSeasonCards();
+  if (v === "crates") { if (!S.crates.length) loadCrateList(); loadCrateMode(); }
 }
 
 /* ------------------------------------------------------------------ */
@@ -803,6 +860,123 @@ async function loadCurrencies() {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* 卡池配置侧边栏（奖励配置 + 总抽取模式）                              */
+/* ------------------------------------------------------------------ */
+const MODE_LABELS = {default: "默认概率", randomgold: "全随机金", specificgold: "全指定金"};
+const GOLD_QUALITIES = ["legendary", "mythic", "ultimate"];
+const GOLD_PREVIEWS = ["PROGRESSIVE", "CHROMA"];
+
+function isGoldSlot(s) {
+  return (s.itemList || []).some(it => {
+    const id = String(it.id || "");
+    if (id.startsWith("currencydesc.")) return false;
+    return GOLD_QUALITIES.includes(String(it.quality || "").toLowerCase()) ||
+      GOLD_PREVIEWS.includes(String(it.previewCategory || "").toUpperCase());
+  });
+}
+
+async function loadCrateMode() {
+  try {
+    const r = await api("/api/v1/crate-mode");
+    $("drawMode").value = r.mode || "default";
+    $("drawTarget").value = r.target || "";
+    S.crateModeEditable = !!r.editable;
+    $("drawMode").disabled = !r.editable;
+    $("btnSaveDrawMode").disabled = !r.editable;
+    const extra = r.target ? " → " + r.target : "";
+    $("drawModeNow").textContent = "当前：" + (MODE_LABELS[r.mode] || r.mode) + extra +
+      (r.editable ? "" : "（抽取模式通道未初始化，只能查看）");
+    toggleDrawTarget();
+  } catch (e) {
+    $("drawModeNow").textContent = "读取失败：" + e.message;
+  }
+}
+
+function toggleDrawTarget() {
+  const specific = $("drawMode").value === "specificgold";
+  $("drawTargetWrap").style.opacity = specific ? "1" : "0.45";
+  $("drawTarget").disabled = !specific;
+}
+
+$("drawMode").addEventListener("change", toggleDrawTarget);
+$("btnSaveDrawMode").addEventListener("click", async () => {
+  const mode = $("drawMode").value;
+  const target = $("drawTarget").value.trim();
+  if (mode === "specificgold" && !target) { toast("全指定金需要填写指定的物品 id", "err"); return; }
+  try {
+    const r = await api("/api/v1/crate-mode", {method: "POST", body: JSON.stringify({mode, target})});
+    toast("已保存抽取模式：" + (MODE_LABELS[r.mode] || r.mode) + (r.target ? " → " + r.target : ""), "ok");
+    await loadCrateMode();
+  } catch (e) { toast("保存失败：" + e.message, "err"); }
+});
+
+async function loadCrateList() {
+  try {
+    const r = await api("/api/v1/crates");
+    S.crates = r.crates || [];
+    $("crateCount").textContent = "· 共 " + (r.count || 0) + " 个卡池";
+    renderCrateList();
+  } catch (e) { toast("卡池列表读取失败：" + e.message, "err"); }
+}
+
+function renderCrateList() {
+  const q = ($("crateFilter").value || "").trim().toLowerCase();
+  const rows = S.crates.filter(c => {
+    if (!q) return true;
+    return [c.itemDescId, c.mainName, c.mainItemId, c.salesItemId].join(" ").toLowerCase().includes(q);
+  });
+  $("crateListHint").textContent = rows.length + " / " + S.crates.length;
+  $("crateList").innerHTML = rows.map(c =>
+    '<div class="crate-item' + (c.itemDescId === S.crateSel ? " on" : "") + '" data-crate="' + esc(c.itemDescId) + '">' +
+    '<div><span class="mono">' + esc(c.itemDescId) + '</span> <span class="muted">· ' + (c.slots || 0) + " 档 · 金 " + (c.goldSlots || 0) + "</span></div>" +
+    '<div class="nm">' + esc(c.mainName || "—") + ' <span class="mono">' + esc(c.mainItemId || "") + "</span></div></div>"
+  ).join("") || '<div class="hint" style="padding:12px">没有匹配的卡池</div>';
+  $("crateList").querySelectorAll("[data-crate]").forEach(el =>
+    el.addEventListener("click", () => selectCrate(el.dataset.crate)));
+}
+
+async function selectCrate(id) {
+  S.crateSel = id;
+  renderCrateList();
+  const box = $("crateSlots");
+  box.innerHTML = '<div class="hint" style="padding:12px">' + esc(t("loading")) + "</div>";
+  try {
+    const r = await api("/api/v1/crates/" + encodeURIComponent(id));
+    const slots = r.slots || [];
+    const head = '<div class="slot-row" style="background:#262626;cursor:default">' +
+      '<div class="p">概率</div><div class="r muted">' + esc(id) + " · " + slots.length + " 档 · 金 " + (r.goldSlots || 0) + " 档（点一行可把主物品 id 填进「指定物品 id」）</div></div>";
+    box.innerHTML = head + slots.map((s, i) => {
+      const items = (s.itemList || []).map(it => {
+        const cid = esc(it.id || "");
+        const amt = it.amount || 1;
+        const nm = it.name ? ' <span class="muted">' + esc(it.name) + "</span>" : "";
+        const cur = String(it.id || "").startsWith("currencydesc.");
+        return cur ? '<span class="mono">' + cid + " ×" + amt + "</span>" + nm
+          : '<span class="q-' + esc(String(it.quality || "").toLowerCase()) + ' mono">' + cid + " ×" + amt + "</span>" + nm;
+      }).join(" ＋ ");
+      const p = ((s.probability || 0) * 100).toFixed(3) + "%";
+      return '<div class="slot-row' + (isGoldSlot(s) ? " gold" : "") + '" data-slot="' + i + '">' +
+        '<div class="p">#' + (i + 1) + " · " + p + '</div><div class="r">' + items + "</div></div>";
+    }).join("") || '<div class="hint" style="padding:12px">这个卡池没有档位</div>';
+    box.querySelectorAll("[data-slot]").forEach(el => el.addEventListener("click", () => {
+      const s = slots[Number(el.dataset.slot)] || {};
+      const list = s.itemList || [];
+      const first = list.find(it => !String(it.id || "").startsWith("currencydesc.")) || list[0] || {};
+      if (first.id) {
+        const modeSel = $("drawMode");
+        if (modeSel.value !== "specificgold") { modeSel.value = "specificgold"; toggleDrawTarget(); }
+        $("drawTarget").value = first.id;
+        toast("已填入指定物品 id：" + first.id, "ok");
+      }
+    }));
+  } catch (e) {
+    box.innerHTML = '<div class="hint" style="padding:12px">读取失败：' + esc(e.message) + "</div>";
+  }
+}
+
+$("crateFilter").addEventListener("input", renderCrateList);
+
 (async function boot() {
   applyI18n();
   await loadPlayers();
@@ -810,6 +984,7 @@ async function loadCurrencies() {
   await loadIdsStats();
   renderMailItems();
   renderSeasonCards();
+  loadCrateMode();
 })();
 </script>
 </body>

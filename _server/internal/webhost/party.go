@@ -54,6 +54,9 @@ type itemStatic struct {
 	GameItemId     string
 	BaseGameItemId string
 	Quality        int
+	// Progress 渐进武器升级规格（ProgressiveWeaponDetails.ItemProgressSpec）。
+	// 升阶页要读 Requirements（聚合物/图纸），没有它前端连「升阶」按钮都不出。
+	Progress *itemProgressSpec
 }
 
 type itemStaticFile struct {
@@ -71,6 +74,10 @@ type itemStaticFile struct {
 			PreviewHairDescId string `json:"PreviewHairDescId"`
 		} `json:"ContenderProgressSpec"`
 	} `json:"ContenderDetails"`
+	// 渐进武器（黑货市场升阶）：Data 是 "1".."10" 的档位表，每档带 Requirements。
+	ProgressiveWeaponDetails *struct {
+		ItemProgressSpec *itemProgressSpec `json:"ItemProgressSpec"`
+	} `json:"ProgressiveWeaponDetails"`
 }
 
 // contenderSkin 一条竞争者外观集合（SetId + 预览发型 desc Id）。
@@ -127,6 +134,9 @@ func (h *host) loadItemStatic() {
 		}
 		if r.BaseGameItemId != nil {
 			st.BaseGameItemId = *r.BaseGameItemId
+		}
+		if r.ProgressiveWeaponDetails != nil && r.ProgressiveWeaponDetails.ItemProgressSpec != nil {
+			st.Progress = r.ProgressiveWeaponDetails.ItemProgressSpec
 		}
 		h.istatic[r.ItemDescId] = st
 		if r.ContenderDetails != nil && r.ContenderDetails.ContenderProgressSpec != nil {

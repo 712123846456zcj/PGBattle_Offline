@@ -43,6 +43,12 @@ type Deps struct {
 	Bridge interface {
 		Enqueue(map[string]any) (int, error)
 	}
+	// DrawCtl 是 GM「总抽取模式」的读写口（webhost.Bridge 实现）。为空时卡池配置侧边栏
+	// 只能看概率表、改不了抽取模式。
+	DrawCtl interface {
+		DrawMode() (mode, target string)
+		SetDrawMode(mode, target string) error
+	}
 }
 
 type api struct{ Deps }
@@ -68,6 +74,8 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/v1/crates", a.listCrates)
 	mux.HandleFunc("GET /api/v1/currencies", a.listCurrencies)
 	mux.HandleFunc("GET /api/v1/crates/{id}", a.getCrate)
+	mux.HandleFunc("GET /api/v1/crate-mode", a.getCrateMode)
+	mux.HandleFunc("POST /api/v1/crate-mode", a.setCrateMode)
 	mux.HandleFunc("POST /api/v1/broadcast/mail", a.postBroadcastMail)
 	mux.HandleFunc("GET /api/v1/gamedata/stats", a.gamedataStats)
 	mux.HandleFunc("GET /api/v1/gamedata/search", a.gamedataSearch)

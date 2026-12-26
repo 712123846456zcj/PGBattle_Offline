@@ -311,7 +311,7 @@ func selfCheckGame(dir, webRoot, version string, log *logx.Logger, out io.Writer
 		switch it.ItemDescId {
 		case "itemdesc.1708003":
 			torsoStack = it.ItemStackId
-		case "itemdesc.14000029":
+		case "itemdesc.14100024":
 			crateStack = it.ItemStackId
 		}
 	}
