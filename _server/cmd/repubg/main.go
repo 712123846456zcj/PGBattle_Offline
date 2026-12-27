@@ -78,6 +78,13 @@ func run(cfgDir, gameOverride, apiOverride string) error {
 	if err != nil {
 		return err
 	}
+	var casualRuntime webhost.CasualRuntime
+	if cfg.Enabled("web") && cfg.Match.CasualRuntimeURL != "" {
+		casualRuntime, err = newCasualRuntime(cfg.Match.CasualRuntimeURL)
+		if err != nil {
+			return err
+		}
+	}
 	if gameOverride != "" {
 		cfg.Server.GameBind = gameOverride
 	}
@@ -160,27 +167,35 @@ func run(cfgDir, gameOverride, apiOverride string) error {
 	var webHandler http.Handler
 	if cfg.Enabled("web") {
 		webHandler, bridge = webhost.NewWithBridge(webhost.Options{
-			Root:     webDir,
-			Version:  version,
-			Log:      log,
-			Players:  players,
-			Gamedata: gdata,
-			Crates:   crates,
+			Root:          webDir,
+			Version:       version,
+			Log:           log,
+			Players:       players,
+			Gamedata:      gdata,
+			Crates:        crates,
+			CasualRuntime: casualRuntime,
 			Match: webhost.MatchOptions{
-				DelayMs:        cfg.Match.DelayMs,
-				LaunchOffline:  cfg.Match.LaunchOffline,
-				PushStartGame:  cfg.Match.PushStartGame,
-				GameServerAddr: cfg.Match.GameServerAddr,
-				ModeName:       cfg.Match.ModeName,
-				BotsEnabled:    cfg.Bots.Enabled,
-				BotsCount:      cfg.Bots.Count,
-				BotsTeamSize:   cfg.Bots.TeamSize,
-				BotDifficulty:  cfg.Bots.Difficulty,
-				FillTeam:       cfg.Bots.FillTeam,
-				BotNames:       cfg.Bots.Names,
+				DelayMs:          cfg.Match.DelayMs,
+				LaunchOffline:    cfg.Match.LaunchOffline,
+				PushStartGame:    cfg.Match.PushStartGame,
+				GameServerAddr:   cfg.Match.GameServerAddr,
+				ModeName:         cfg.Match.ModeName,
+				BotsEnabled:      cfg.Bots.Enabled,
+				BotsCount:        cfg.Bots.Count,
+				Population:       cfg.Bots.Population,
+				CasualPopulation: cfg.Bots.CasualPopulation,
+				BotsTeamSize:     cfg.Bots.TeamSize,
+				BotDifficulty:    cfg.Bots.Difficulty,
+				FillTeam:         cfg.Bots.FillTeam,
+				BotNames:         cfg.Bots.Names,
 			},
 		})
 		log.Infof("站点根 %s", webDir)
+		if casualRuntime == nil {
+			log.Infof("休闲匹配：未配置原生分房控制面")
+		} else {
+			log.Infof("休闲匹配：原生分房控制面已配置（由运行端确认房间就绪）")
+		}
 		log.Infof("匹配/人机：延迟 %dms 脱机对局=%v 人机=%v×%d 难度=%s 填队=%v",
 			cfg.Match.DelayMs, cfg.Match.LaunchOffline, cfg.Bots.Enabled, cfg.Bots.Count, cfg.Bots.Difficulty, cfg.Bots.FillTeam)
 	}

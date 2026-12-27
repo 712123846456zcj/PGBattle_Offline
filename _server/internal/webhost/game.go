@@ -371,20 +371,18 @@ func (h *host) partOf(itemDescID string) string {
 	return ""
 }
 
-// gcoinInfoPayload 读取存档里的 G-Coin（currencydesc.gcoin）并拼成前端 gcoinInfo 形状。
-// 到期时间固定给 now+30d（前端只用它做分组/倒计时展示）。
+// The client merges G-Coin buckets by expiration key rather than replacing
+// the map. The offline wallet is a single bucket, including at zero balance.
+const localGCoinBucket = "2099-01-01T00:00:00Z"
+
 func (h *host) gcoinInfoPayload() map[string]any {
 	sv, err := h.saveForRead()
 	if err != nil {
 		return map[string]any{}
 	}
 	n := sv.Currencies["currencydesc.gcoin"]
-	if n <= 0 {
-		return map[string]any{}
-	}
-	expire := time.Now().UTC().Add(30 * 24 * time.Hour).Format("2006-01-02T15:04:05Z")
 	return map[string]any{
-		expire: map[string]any{"Paid": n, "Free": 0, "Total": n},
+		localGCoinBucket: map[string]any{"Paid": n, "Free": 0, "Total": n},
 	}
 }
 
@@ -452,6 +450,11 @@ func (h *host) dynamicResult(method string, args []json.RawMessage, corr string)
 	case "requestmatch":
 		return h.opRequestMatch(args)
 	case "requestready":
+		// RequestReady(bool) 同时承担开始和取消：true 开始，false 取消。
+		// 不能把 false 当成再次开始，否则前端不会得到可取消的稳定状态。
+		if len(args) > 0 && isJSONBool(args[0]) && string(bytes.TrimSpace(args[0])) == "false" {
+			return h.opCancelMatch()
+		}
 		return h.opRequestMatch(args)
 	case "changepartymatchingticket":
 		return h.opChangeTicket(args)
@@ -930,6 +933,31 @@ func (h *host) opOpenCratesMany(args []json.RawMessage, corr string) json.RawMes
 	return envOKPayload(map[string]any{"crateOpenResultCards": cards})
 }
 
+// contrabandCardGrade controls presentation only, not the crate roll.
+func contrabandCardGrade(quality int, reward crate.Reward) int {
+	// Some archived pool entries do not have a corresponding item static row.
+	if quality == 0 {
+		switch strings.ToLower(strings.TrimSpace(reward.Quality)) {
+		case "legendary", "mythic", "ultimate":
+			quality = 9
+		case "epic":
+			quality = 8
+		case "elite":
+			quality = 7
+		}
+	}
+	switch {
+	case quality >= 9:
+		return 40 // Prism enum; the contraband overlay renders this tier red.
+	case quality == 8:
+		return 30 // Gold (epic).
+	case quality == 7:
+		return 20 // Silver (elite).
+	default:
+		return 10 // Bronze.
+	}
+}
+
 // opBuyItem 购买销售项：merchandiser@MerchandiserUserApi@BuyItem(SalesItemId, currencyId, amount)
 //
 // 藏匿处（contraband）的销售项 Product 就是卡池箱子 ItemDescId：购买即开箱。
@@ -955,27 +983,19 @@ func (h *host) opBuyItem(args []json.RawMessage) json.RawMessage {
 	if !ok {
 		return envErrPayload("buy_item_failed", "未知的销售项 "+salesID)
 	}
+	if row.ProductAmount < 1 || amount > 500/row.ProductAmount {
+		return envErrPayload("buy_item_failed", "购买数量超出上限")
+	}
 	total := row.ProductAmount * amount
-	if total <= 0 {
-		total = 1
+	if !row.hasFeature("contraband") {
+		return h.buyStoreProduct(row, total)
 	}
-	if total > 500 {
-		total = 500
-	}
-	price := salesPrice(row.Quality) * total
-	if row.hasFeature("contraband") {
-		price = 200 * total // 藏匿处：单抽 200 / 十连 2000 G-Coin
-	}
+	price := row.unitPrice() * total
 	cards := make([]map[string]any, 0, total)
 	_, err := h.updateSave(func(sv *player.Save) error {
-		if sv.Currencies == nil {
-			sv.Currencies = map[string]int64{}
+		if _, err := debitGCoin(sv, price); err != nil {
+			return err
 		}
-		bal := sv.Currencies["currencydesc.gcoin"]
-		if bal < int64(price) {
-			return fmt.Errorf("G-Coin 不足：持有 %d，需要 %d", bal, price)
-		}
-		sv.Currencies["currencydesc.gcoin"] = bal - int64(price)
 		for n := 0; n < total; n++ {
 			rewards, err := h.rollOnce(row.ItemDescId)
 			if err != nil {
@@ -983,7 +1003,7 @@ func (h *host) opBuyItem(args []json.RawMessage) json.RawMessage {
 			}
 			card := map[string]any{
 				"CrateId":     row.ItemDescId,
-				"Grade":       10, // 默认铜卡（FE 枚举 QWR：NotApplicable 0 / Bronze 10 / Silver 20 / Gold 30）
+				"Grade":       10, // 默认铜卡（FE 枚举 QWR：NotApplicable 0 / Bronze 10 / Silver 20 / Gold 30 / Prism 40）
 				"IsBonus":     false,
 				"IsCelebrate": false,
 			}
@@ -1001,18 +1021,13 @@ func (h *host) opBuyItem(args []json.RawMessage) json.RawMessage {
 				it, isItem, curID, amt := h.grantReward(sv, rw)
 				if isItem {
 					// 一张卡只有 AddedItem + AddedCurrency 两个槽：优先留品质最高的物品。
-					q := h.itemStaticOf(rw.ID).Quality
-					g := 10
-					if q >= 9 {
-						g = 30
-					} else if q == 8 {
-						g = 20
-					}
+					st := h.itemStaticOf(rw.ID)
+					g := contrabandCardGrade(st.Quality, rw)
 					if !gotItem || g > bestGrade {
 						card["AddedItem"] = itemJSON(it)
 						gotItem = true
 					}
-					if firstTime && h.itemStaticOf(rw.ID).Progress != nil {
+					if firstTime && st.Progress != nil {
 						card["IsCelebrate"] = true
 					}
 					if g > bestGrade {
@@ -1044,9 +1059,19 @@ func (h *host) opBuyItem(args []json.RawMessage) json.RawMessage {
 		"ResultCode": 0,
 		"Contraband": map[string]any{"Cards": cards},
 	})
-	// FE 的 G-Coin 余额只在支付成功时靠这条推送刷新（PaymentTransactionFinished 里不带余额，
-	// 也不会触发 GetGCoinExpirationInfo 重拉 → 之前买完卡池 G-Coin 数字不动，冷启动才对）。
-	// Ec 表：GCoinBalanceUpdated:["transactionId","balance","reason"]（三个位置参数）。
+	return h.finishPurchase()
+}
+
+func debitGCoin(sv *player.Save, price int) (int64, error) {
+	bal := sv.Currencies["currencydesc.gcoin"]
+	if bal < int64(price) {
+		return bal, fmt.Errorf("G-Coin 不足：持有 %d，需要 %d", bal, price)
+	}
+	sv.Currencies["currencydesc.gcoin"] = bal - int64(price)
+	return bal, nil
+}
+
+func (h *host) finishPurchase() json.RawMessage {
 	h.push("GCoinBalanceUpdated", "", fmt.Sprintf("pay-%d", time.Now().UnixNano()), h.gcoinInfoPayload(), "Purchase")
 	h.pushInventoryRefresh()
 	return envOKPayload(map[string]any{"ResultCode": 0})

@@ -44,28 +44,31 @@ const apiMarker = "/PublicProxyApi/"
 
 // MatchOptions 是匹配 / 人机 / 脱机对局的运行参数（来自 server.json 的 bots / match 节）。
 type MatchOptions struct {
-	DelayMs        int      // 点开始匹配后多久进入 Gaming（毫秒）
-	LaunchOffline  bool     // 进入 Gaming 后下发 offline 桥命令（进 POBG 离线对局）
-	PushStartGame  bool     // 同时推送 StartGameConfirmed（需要真实游戏服）
-	GameServerAddr string   // PushStartGame 时下发的游戏服地址
-	ModeName       string   // 默认模式名（票据解析不出时用）
-	BotsEnabled    bool     // 是否生成补位人机
-	BotsCount      int      // 每场补位人机数
-	BotsTeamSize   int      // 人机队伍人数
-	BotDifficulty  string   // easy | normal | hard
-	FillTeam       bool     // 本地玩家队伍空位也用人机填满
-	BotNames       []string // 人机名字池
+	DelayMs          int      // 点开始匹配后多久进入 Gaming（毫秒）
+	LaunchOffline    bool     // 进入 Gaming 后下发 offline 桥命令（进 POBG 离线对局）
+	PushStartGame    bool     // 同时推送 StartGameConfirmed（需要真实游戏服）
+	GameServerAddr   string   // PushStartGame 时下发的游戏服地址
+	ModeName         string   // 默认模式名（票据解析不出时用）
+	BotsEnabled      bool     // 是否生成补位人机
+	BotsCount        int      // 未设置总人口时的兼容补位数量
+	Population       int      // 普通/标准模式总人口（含本地玩家）
+	CasualPopulation int      // 休闲模式总人口（含本地玩家）
+	BotsTeamSize     int      // 人机队伍人数
+	BotDifficulty    string   // easy | normal | hard
+	FillTeam         bool     // 本地玩家队伍空位也用人机填满
+	BotNames         []string // 人机名字池
 }
 
 // Options 是站点初始化参数。
 type Options struct {
-	Root     string // 站点根目录
-	Version  string // 写进 /__repubg/info
-	Log      *logx.Logger
-	Players  *player.Store   // 玩家存档（背包 / 货币 / 匹配记录）
-	Gamedata *gamedata.Index // ID 索引（物品部位 partdesc、品质）
-	Crates   *crate.Table    // 卡池概率表（空则从 <Root>/api 现加载）
-	Match    MatchOptions    // 匹配 / 人机 / 脱机对局
+	Root          string // 站点根目录
+	Version       string // 写进 /__repubg/info
+	Log           *logx.Logger
+	Players       *player.Store   // 玩家存档（背包 / 货币 / 匹配记录）
+	Gamedata      *gamedata.Index // ID 索引（物品部位 partdesc、品质）
+	Crates        *crate.Table    // 卡池概率表（空则从 <Root>/api 现加载）
+	CasualRuntime CasualRuntime   // nil until an authorized native runtime is available
+	Match         MatchOptions    // 匹配 / 人机 / 脱机对局
 }
 
 type host struct {
@@ -85,10 +88,11 @@ type host struct {
 	cmds cmdBox
 
 	// 动态数据层：玩家存档 / ID 索引 / 卡池概率表
-	players  *player.Store
-	gamedata *gamedata.Index
-	crates   *crate.Table
-	mopts    MatchOptions
+	players       *player.Store
+	gamedata      *gamedata.Index
+	crates        *crate.Table
+	mopts         MatchOptions
+	casualRuntime CasualRuntime
 
 	// WS 连接表（服务端主动推送用）
 	cmu   sync.Mutex
@@ -141,16 +145,17 @@ func NewWithBridge(opt Options) (http.Handler, Bridge) {
 
 func newHost(opt Options) *host {
 	h := &host{
-		root:      opt.Root,
-		version:   opt.Version,
-		log:       opt.Log,
-		accountID: 76561199647066448,
-		nickname:  "本地玩家",
-		players:   opt.Players,
-		gamedata:  opt.Gamedata,
-		crates:    opt.Crates,
-		mopts:     normalizeMatchOpts(opt.Match),
-		conns:     make(map[*wsConn]bool),
+		root:          opt.Root,
+		version:       opt.Version,
+		log:           opt.Log,
+		accountID:     76561199647066448,
+		nickname:      "本地玩家",
+		players:       opt.Players,
+		gamedata:      opt.Gamedata,
+		crates:        opt.Crates,
+		mopts:         normalizeMatchOpts(opt.Match),
+		casualRuntime: opt.CasualRuntime,
+		conns:         make(map[*wsConn]bool),
 	}
 	if st, err := os.Stat(h.root); err != nil || !st.IsDir() {
 		h.logf("warn", "站点根目录不存在: %s（静态资源将全部 404）", h.root)

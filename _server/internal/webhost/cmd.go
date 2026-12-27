@@ -4,7 +4,7 @@ package webhost
 //
 // 用法：
 //
-//	POST /__repubg/cmd   {"cmd":"offline"}                      → FEToUnrealApi.runOfflineMode("pobg")
+//	POST /__repubg/cmd   {"cmd":"offline"}                      → FEToUnrealApi.runOfflineMode("pobg")（仅显式配置启用）
 //	POST /__repubg/cmd   {"cmd":"join", "address":"127.0.0.1:7777",
 //	                      "key":"<hex32>", "serverIV":"<hex16>", "clientIV":"<hex16>",
 //	                      "sessionId":"...", "zkToken":"...", "modeName":"official"}

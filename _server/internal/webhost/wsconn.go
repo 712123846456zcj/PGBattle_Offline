@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net"
 	"sync"
+	"time"
 )
 
 // wsConn 是一条已建立的 Web 客户端连接（大厅页面只有一条，但可能重连）。
@@ -16,6 +17,10 @@ type wsConn struct {
 func (c *wsConn) write(opcode byte, payload []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.conn.SetWriteDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		return err
+	}
+	defer c.conn.SetWriteDeadline(time.Time{})
 	return wsWrite(c.conn, opcode, payload)
 }
 
@@ -31,7 +36,15 @@ func (h *host) addConn(c *wsConn) {
 func (h *host) delConn(c *wsConn) {
 	h.cmu.Lock()
 	delete(h.conns, c)
+	empty := len(h.conns) == 0
 	h.cmu.Unlock()
+	if empty {
+		h.mmu.Lock()
+		if (h.mm.cancel != nil || h.nativeAdmissionDeliveredLocked()) && !h.hasConn() {
+			h.clearMatchLocked()
+		}
+		h.mmu.Unlock()
+	}
 }
 
 // voidCallFrame 构造一条服务端 → 前端的推送帧（void call）：
@@ -74,7 +87,12 @@ func (h *host) push(method, corr string, params ...any) bool {
 		}
 		okAny = true
 	}
-	h.logf("info", "推送 %s corr=%s -> %s", method, corr, clip(string(raw), 420))
+	if method == "StartGameConfirmed" {
+		// Admission data belongs in the frame, not in persistent logs.
+		h.logf("info", "推送 %s sent=%t", method, okAny)
+	} else {
+		h.logf("info", "推送 %s corr=%s -> %s", method, corr, clip(string(raw), 420))
+	}
 	return okAny
 }
 

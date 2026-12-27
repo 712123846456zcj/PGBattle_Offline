@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>本地对局试验场</title>
+<style>
+:root{color-scheme:dark}body{background:#131a20;color:#e6f0f3;font:16px system-ui;margin:22px auto;padding:0 16px;max-width:780px}button{font:inherit;padding:8px 14px;margin:0 6px 7px 0}canvas{display:block;width:min(100%,640px);height:auto;background:#10191c;border:1px solid #42565d;touch-action:none}p{margin:8px 0}.muted{color:#b0c2c9}#status{min-height:1.5em}
+</style>
+<h1>本地对局试验场</h1>
+<p class="muted">独立测试客户端 · 俯视测试场 · 非 PUBG 原客户端</p>
+<div><button data-room="duel">1 人 + 1 AI</button><button data-room="casual">匹配休闲 20 人</button><button data-room="capacity">容量 100 人</button></div>
+<div id="room-actions" hidden><button id="enter">进入测试场</button><button id="cancel">取消匹配</button></div>
+<p>WASD / 方向键移动，鼠标指向目标，按住左键标记。绿色是你，蓝色是队友，红色是对手，橙色圆环表示倒地；蓝色队友可在近处救援。</p>
+<p id="status" role="status">选择场景开局。</p>
+<canvas width="640" height="640" aria-label="对局俯视图"></canvas>
+<script>
+'use strict';
+const canvas=document.querySelector('canvas'), status=document.querySelector('#status');
+const ctx=canvas.getContext('2d'), keys=new Set(), buttons=[...document.querySelectorAll('[data-room]')];
+const allowed=new Set(['w','a','s','d','arrowup','arrowleft','arrowdown','arrowright']);
+const actions=document.querySelector('#room-actions'),enterButton=document.querySelector('#enter'),cancelButton=document.querySelector('#cancel');
+let ready=null;
+let state, seq=0, aim={x:50,z:50}, act=false, busy=false, creating=false, problem='';
+function clearInput(){keys.clear();act=false;}
+window.addEventListener('blur',clearInput);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearInput();});
+window.addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(allowed.has(k)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();keys.add(k);}});
+window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
+function point(e){const r=canvas.getBoundingClientRect(), clamp=n=>Math.min(100,Math.max(0,n));aim={x:clamp((e.clientX-r.left)*100/r.width),z:clamp((e.clientY-r.top)*100/r.height)};}
+canvas.addEventListener('pointermove',point);
+canvas.addEventListener('pointerdown',e=>{if(e.button===0){point(e);act=true;canvas.setPointerCapture(e.pointerId);}});
+for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,()=>act=false);
+async function api(url,body){
+  const options={signal:AbortSignal.timeout(2000)};
+  if(body){options.method='POST';options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(body);}
+  const r=await fetch(url,options), data=await r.json();
+  if(!r.ok){const e=new Error(data.error||String(r.status));e.status=r.status;throw e;}
+  return data;
+}
+function controls(){
+  actions.hidden=!ready;
+  for(const b of buttons)b.disabled=creating||!!ready;
+  enterButton.disabled=cancelButton.disabled=creating;
+}
+async function runAction(fn){
+  if(creating)return;
+  creating=true;controls();clearInput();problem='';
+  try{await fn();}
+  catch(e){problem=e.message;}
+  finally{creating=false;controls();draw();}
+}
+function useSnapshot(next){state=next;seq=state.ack;}
+function join(scenario){
+  return runAction(async()=>{
+    if(scenario!=='casual'){useSnapshot(await api('/api/rooms',{scenario}));return;}
+    const ticket={SeasonId:{LeagueType:'airoyale',PartyType:'squad'},AvailableModes:['erangel_airoyale']};
+    try{ready=await api('/api/match',{ticket});}
+    catch(e){if(e.status!==409)throw e;ready=await api('/api/match');}
+  });
+}
+buttons.forEach(b=>b.addEventListener('click',()=>join(b.dataset.room)));
+enterButton.addEventListener('click',()=>runAction(async()=>{
+  try{useSnapshot(await api('/api/match/enter',{room:ready.room}));ready=null;}
+  catch(e){if(e.status===409)ready=null;throw e;}
+}));
+cancelButton.addEventListener('click',()=>runAction(async()=>{
+  try{await api('/api/match/cancel',{room:ready.room});ready=null;}
+  catch(e){if(e.status===409)ready=null;throw e;}
+}));
+const has=(a,b)=>Number(keys.has(a)||keys.has(b));
+async function poll(){
+  if(!state||state.finished||busy||creating||ready)return;
+  const room=state.room;busy=true;
+  try{
+    const next=await api('/api/input',{room,seq:++seq,move:{x:has('d','arrowright')-has('a','arrowleft'),z:has('s','arrowdown')-has('w','arrowup')},aim,act});
+    if(state?.room===room){state=next;if(!creating&&!ready)problem='';}
+  }catch(e){if(state?.room===room){problem=e.status===409?'房间已变化，请重新选择场景。':e.message;if(e.status===409)state=null;}}
+  finally{busy=false;draw();}
+}
+function draw(){
+  const c=ctx, scale=canvas.width/100;
+  c.setTransform(scale,0,0,scale,0,0);c.fillStyle='#10191c';c.fillRect(0,0,100,100);
+  c.lineWidth=.16;c.strokeStyle='#293c40';c.beginPath();for(let i=10;i<100;i+=10){c.moveTo(i,0);c.lineTo(i,100);c.moveTo(0,i);c.lineTo(100,i);}c.stroke();
+  if(ready){status.textContent=problem||`房间已就绪 · 艾伦格票据 · ${ready.population} 人 · 30 秒内可进入或取消`;return;}
+  if(!state){status.textContent=problem||'选择场景开局。';return;}
+  c.strokeStyle='#bcd383';c.lineWidth=.27;c.beginPath();c.arc(50,50,state.zoneRadius,0,2*Math.PI);c.stroke();
+  const byID=new Map(state.actors.map(a=>[a.id,a]));
+  for(const p of state.pulses){const a=byID.get(p.from).position,b=byID.get(p.to).position;c.strokeStyle=p.miss?'#5f625f':'#ffd285';c.beginPath();c.moveTo(a.x,a.z);c.lineTo(p.miss?b.x+(b.z-a.z)*.12:b.x,p.miss?b.z-(b.x-a.x)*.12:b.z);c.stroke();}
+  for(const a of state.actors){
+    const {x,z}=a.position;
+    c.fillStyle=a.health===0?'#5b6364':a.id===state.player?'#7dffae':a.team===0?'#71baff':'#ff887b';
+    c.beginPath();c.arc(x,z,a.id===state.player?1.35:1,0,2*Math.PI);c.fill();
+    if(a.downed){c.strokeStyle='#ffbc78';c.beginPath();c.arc(x,z,1.55,0,2*Math.PI);c.stroke();if(a.revive>0){c.fillStyle='#e3a65c';c.fillRect(x-1.4,z-2,2.8*a.revive,.35);}}
+    if(a.health>0){c.fillStyle='#b8ddd0';c.fillRect(x-1.4,z-2,2.8*a.health/100,.26);}
+  }
+  c.strokeStyle='#e1e9e2';c.beginPath();c.arc(aim.x,aim.z,.85,0,2*Math.PI);c.stroke();
+  const label={duel:'1 人 + 1 AI',casual:'休闲 20 人',capacity:'容量 100 人'}[state.scenario];
+  const human=byID.get(state.player), alive=state.actors.filter(a=>a.health>0||a.downed).length;
+  const result=state.finished?(state.winner===null?' · 对局结束：无胜队':` · 对局结束：${state.winner===0?'我方':`队 ${state.winner}`}胜利`):'';
+  status.textContent=`${label}${state.mapKey?' · 艾伦格票据 / 测试场':''} · ${alive}/${state.actors.length} 存活 · 生命 ${human.downed?`倒地 · 救援 ${Math.round(human.revive*100)}%`:Math.ceil(human.health)} · ${(state.tick/20).toFixed(1)} 秒${result}${problem?' · '+problem:''}`;
+}
+setInterval(poll,50);draw();
+</script>
+</html>

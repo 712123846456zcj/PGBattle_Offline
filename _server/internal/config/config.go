@@ -53,21 +53,24 @@ type Web struct {
 
 // Bots 是匹配补位人机（脱机对局）的配置。
 type Bots struct {
-	Enabled    bool     `json:"enabled"`    // false = 不生成人机名单
-	Count      int      `json:"count"`      // 每场补位的人机数量
-	TeamSize   int      `json:"team_size"`  // 人机队伍人数（squad=4 / duo=2 / solo=1）
-	Difficulty string   `json:"difficulty"` // easy | normal | hard
-	FillTeam   bool     `json:"fill_team"`  // 本地玩家队伍的空位也由人机填满
-	Names      []string `json:"names"`      // 人机名字池
+	Enabled          bool     `json:"enabled"`           // false = 不生成人机名单
+	Count            int      `json:"count"`             // 未设置总人口时的兼容补位数量
+	Population       int      `json:"population"`        // 普通/标准模式总人口（含本地玩家）
+	CasualPopulation int      `json:"casual_population"` // 休闲模式总人口（含本地玩家）
+	TeamSize         int      `json:"team_size"`         // 人机队伍人数（squad=4 / duo=2 / solo=1）
+	Difficulty       string   `json:"difficulty"`        // easy | normal | hard
+	FillTeam         bool     `json:"fill_team"`         // 本地玩家队伍的空位也由人机填满
+	Names            []string `json:"names"`             // 人机名字池
 }
 
 // Match 是匹配 → 开局（脱机处理）的配置。
 type Match struct {
-	DelayMs        int    `json:"delay_ms"`         // 点开始匹配后多久进入 Gaming
-	LaunchOffline  bool   `json:"launch_offline"`   // 进入 Gaming 后下发 offline 桥命令（进 POBG 离线对局）
-	PushStartGame  bool   `json:"push_start_game"`  // 同时推送 StartGameConfirmed（走 joinToDedicatedServer）
-	GameServerAddr string `json:"game_server_addr"` // PushStartGame 时下发的游戏服地址
-	ModeName       string `json:"mode_name"`        // 默认模式名（票据里解析不出时用）
+	DelayMs          int    `json:"delay_ms"`                     // 点开始匹配后多久进入 Gaming
+	LaunchOffline    bool   `json:"launch_offline"`               // 进入 Gaming 后下发 offline 桥命令（进 POBG 离线对局）
+	PushStartGame    bool   `json:"push_start_game"`              // 同时推送 StartGameConfirmed（走 joinToDedicatedServer）
+	GameServerAddr   string `json:"game_server_addr"`             // PushStartGame 时下发的游戏服地址
+	CasualRuntimeURL string `json:"casual_runtime_url,omitempty"` // 本机原生分房控制面；留空不启用
+	ModeName         string `json:"mode_name"`                    // 默认模式名（票据里解析不出时用）
 }
 
 type Config struct {
@@ -113,16 +116,18 @@ func Default() *Config {
 		Web:      Web{Bind: "127.0.0.1:28080", Dir: "web"},
 		Gamedata: Gamedata{Dir: "gamedata"},
 		Bots: Bots{
-			Enabled:    true,
-			Count:      20,
-			TeamSize:   4,
-			Difficulty: "normal",
-			FillTeam:   true,
-			Names:      defaultBotNames,
+			Enabled:          true,
+			Count:            20,
+			Population:       100,
+			CasualPopulation: 20,
+			TeamSize:         4,
+			Difficulty:       "normal",
+			FillTeam:         true,
+			Names:            defaultBotNames,
 		},
 		Match: Match{
 			DelayMs:        2500,
-			LaunchOffline:  true,
+			LaunchOffline:  false,
 			PushStartGame:  false,
 			GameServerAddr: "127.0.0.1:27015",
 			ModeName:       "official",

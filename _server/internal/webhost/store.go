@@ -26,12 +26,16 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
+
+	"repubg.local/server/internal/player"
 )
 
 type salesStaticRow struct {
 	SalesItemId   string
 	Features      []string
+	ProductType   string
 	ItemDescId    string
 	Quality       int
 	ProductAmount int
@@ -50,6 +54,8 @@ type salesStaticFile struct {
 	SalesItemId string   `json:"SalesItemId"`
 	Features    []string `json:"Features"`
 	Product     struct {
+		ProductType   string `json:"ProductType"`
+		ProductID     string `json:"ProductId"`
 		ItemDescId    string `json:"ItemDescId"`
 		ProductAmount int    `json:"ProductAmount"`
 		ItemViewData  struct {
@@ -88,6 +94,9 @@ func (h *host) loadSalesStatic() []salesStaticRow {
 		if id == "" {
 			id = f.Product.ItemDescId
 		}
+		if id == "" {
+			id = f.Product.ProductID
+		}
 		amount := f.Product.ProductAmount
 		if amount < 1 {
 			amount = 1
@@ -95,6 +104,7 @@ func (h *host) loadSalesStatic() []salesStaticRow {
 		rows = append(rows, salesStaticRow{
 			SalesItemId:   f.SalesItemId,
 			Features:      f.Features,
+			ProductType:   f.Product.ProductType,
 			ItemDescId:    id,
 			Quality:       h.itemStaticOf(id).Quality,
 			ProductAmount: amount,
@@ -132,6 +142,87 @@ func salesPrice(q int) int {
 	}
 }
 
+func (r salesStaticRow) unitPrice() int {
+	if r.hasFeature("contraband") {
+		return 200
+	}
+	return salesPrice(r.Quality)
+}
+
+type amountDiff struct {
+	PrevValue  int64
+	AfterValue int64
+}
+
+type storeAddedItem struct {
+	ItemDescId string
+	AmountDiff amountDiff
+}
+
+type storeAddedCurrency struct {
+	CurrencyId string
+	AmountDiff amountDiff
+}
+
+type storePayment struct {
+	AddedItems      []storeAddedItem
+	AddedCurrencies []storeAddedCurrency
+	AddedGCoins     struct{ AmountDiff amountDiff }
+}
+
+func (h *host) buyStoreProduct(row salesStaticRow, total int) json.RawMessage {
+	switch {
+	case row.hasFeature("items") && row.ProductType == "item" && strings.HasPrefix(row.ItemDescId, "itemdesc."):
+	case row.hasFeature("items") && row.ProductType == "currency" && strings.HasPrefix(row.ItemDescId, "currencydesc.") && row.ItemDescId != "currencydesc.gcoin":
+	default:
+		return envErrPayload("buy_item_failed", "暂不支持购买此商品类型")
+	}
+	result, err := h.purchaseStoreProduct(row, total)
+	if err != nil {
+		h.logf("warn", "BuyItem %s failed: %v", row.SalesItemId, err)
+		return envErrPayload("buy_item_failed", err.Error())
+	}
+	h.push("PaymentTransactionFinished", "", map[string]any{"ResultCode": 0, "Store": result})
+	return h.finishPurchase()
+}
+
+func (h *host) purchaseStoreProduct(row salesStaticRow, total int) (storePayment, error) {
+	result := storePayment{AddedItems: []storeAddedItem{}, AddedCurrencies: []storeAddedCurrency{}}
+	_, err := h.updateSave(func(sv *player.Save) error {
+		before, err := debitGCoin(sv, row.unitPrice()*total)
+		if err != nil {
+			return err
+		}
+		result.AddedGCoins.AmountDiff = amountDiff{before, sv.Currencies["currencydesc.gcoin"]}
+		if row.ProductType == "currency" {
+			prev := sv.Currencies[row.ItemDescId]
+			sv.Currencies[row.ItemDescId] += int64(total)
+			result.AddedCurrencies = append(result.AddedCurrencies, storeAddedCurrency{row.ItemDescId, amountDiff{prev, sv.Currencies[row.ItemDescId]}})
+			return nil
+		}
+		// Merge repeat purchases into an existing stack so inventory dedupe
+		// cannot silently drop the newly paid quantity on the next read.
+		prev := int64(0)
+		stack := -1
+		for i, item := range sv.Inventory {
+			if item.ItemID == row.ItemDescId {
+				prev += int64(item.Count)
+				if stack < 0 {
+					stack = i
+				}
+			}
+		}
+		if stack < 0 {
+			sv.AddItem(row.ItemDescId, total, "store")
+		} else {
+			sv.Inventory[stack].Count += total
+		}
+		result.AddedItems = append(result.AddedItems, storeAddedItem{row.ItemDescId, amountDiff{prev, prev + int64(total)}})
+		return nil
+	})
+	return result, err
+}
+
 // salesDynamic 生成 GetSalesItemDynamicDatas 的 Result 数组。
 func (h *host) salesDynamic() []map[string]any {
 	rows := h.salesStatic()
@@ -151,14 +242,13 @@ func (h *host) salesDynamic() []map[string]any {
 			}
 			seenContraband[key] = true
 		}
-		price := salesPrice(r.Quality) * r.ProductAmount
+		price := r.unitPrice() * r.ProductAmount
 		limit := 1
 		if r.hasFeature("contraband") {
 			// 藏匿处卡池：单抽 200 G-Coin、十连 2000 G-Coin（同一销售项按 ProductAmount 分 1/10）。
 			// 之前用 salesPrice(Quality)（epic=500）算出来 500/5000，和客户端界面标价对不上。
 			// LimitPerAccount=1 会让 FE 的 getMaxQuantity 把数量锁死在 1，单抽的 +/- 步进点不动，
 			// 所以卡池条目放开到 99。
-			price = 200 * r.ProductAmount
 			limit = 99
 		}
 		out = append(out, map[string]any{

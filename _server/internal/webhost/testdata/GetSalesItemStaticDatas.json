@@ -1,0 +1,98 @@
+[
+  {
+    "SalesItemId": "salesitemdesc.211",
+    "Features": [
+      "items"
+    ],
+    "Product": {
+      "ProductType": "item",
+      "ProductId": "itemdesc.45000003",
+      "ItemViewData": {
+        "ItemDescId": "itemdesc.45000003",
+        "Count": 1
+      },
+      "WorkshopItemViewData": {
+        "WorkshopItemDescId": null,
+        "Count": 0
+      },
+      "ProductAmount": 1,
+      "GCoinData": {
+        "Total": 0,
+        "Paid": 0,
+        "Free": 0
+      }
+    }
+  },
+  {
+    "SalesItemId": "salesitemdesc.1621",
+    "Features": [
+      "items"
+    ],
+    "Product": {
+      "ProductType": "currency",
+      "ProductId": "currencydesc.contrabandcoupon",
+      "ItemViewData": {
+        "ItemDescId": null,
+        "Count": 0
+      },
+      "WorkshopItemViewData": {
+        "WorkshopItemDescId": null,
+        "Count": 0
+      },
+      "ProductAmount": 1,
+      "GCoinData": {
+        "Total": 0,
+        "Paid": 0,
+        "Free": 0
+      }
+    }
+  },
+  {
+    "SalesItemId": "salesitemdesc.5378",
+    "Features": [
+      "contraband"
+    ],
+    "Product": {
+      "ProductType": "item",
+      "ProductId": "itemdesc.14100078",
+      "ItemViewData": {
+        "ItemDescId": "itemdesc.14100078",
+        "Count": 1
+      },
+      "WorkshopItemViewData": {
+        "WorkshopItemDescId": null,
+        "Count": 0
+      },
+      "ProductAmount": 1,
+      "GCoinData": {
+        "Total": 0,
+        "Paid": 0,
+        "Free": 0
+      }
+    }
+  },
+  {
+    "SalesItemId": "salesitemdesc.5379",
+    "Features": [
+      "contraband"
+    ],
+    "Product": {
+      "ProductType": "item",
+      "ProductId": "itemdesc.14100078",
+      "ItemViewData": {
+        "ItemDescId": "itemdesc.14100078",
+        "Count": 1
+      },
+      "WorkshopItemViewData": {
+        "WorkshopItemDescId": null,
+        "Count": 0
+      },
+      "ProductAmount": 10,
+      "GCoinData": {
+        "Total": 0,
+        "Paid": 0,
+        "Free": 0
+      }
+    }
+  }
+]

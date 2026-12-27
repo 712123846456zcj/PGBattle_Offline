@@ -10,9 +10,10 @@ package webhost
 //	     ua = {None:0, Ready:1, Matching:2, Gaming:3, DuelPairing:4}
 //	→ 状态变化不会自己轮询，只能由服务端推 Invalidate(domain="client.match") 通知前端重拉。
 //
+// 休闲匹配需要专用运行端确认；下列计时器路径只保留给旧的非休闲模式。
 // 脱机处理：匹配完成（Matching→Gaming）后，把页面推进离线对局：
-//   - 默认下发桥命令 offline（页面 2 秒轮询 /__repubg/cmd → FEToUnrealApi.runOfflineMode("pobg")，
-//     进官方自带的 POBG 2D 离线对局，已实测可玩）；
+//   - 仅在 launch_offline=true 且不是休闲模式时下发桥命令 offline（页面 2 秒轮询 /__repubg/cmd → FEToUnrealApi.runOfflineMode("pobg")，
+//     该命令只用于显式 POBG 兜底，不代表普通/休闲吃鸡对局）；
 //   - 可选 PushStartGame：推送 StartGameConfirmed（7 个位置参数），页面 500ms 后调
 //     FEToUnrealApi.joinToDedicatedServer(...)——需要真的有游戏服才能连上。
 //
@@ -21,6 +22,7 @@ package webhost
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -30,6 +32,8 @@ import (
 
 	"repubg.local/server/internal/player"
 )
+
+const maxMatchPopulation = 100
 
 const (
 	matchNone     = 0
@@ -57,6 +61,8 @@ type MatchRecord struct {
 	Region        string      `json:"region"`
 	TeamSize      int         `json:"teamSize"`
 	BotsCount     int         `json:"botsCount"`
+	Population    int         `json:"population"`
+	RealPlayers   int         `json:"realPlayers"`
 	BotDifficulty string      `json:"botDifficulty"`
 	Bots          []BotMember `json:"bots"`
 	Delivered     string      `json:"delivered"`
@@ -67,13 +73,25 @@ type MatchRecord struct {
 type matchRuntime struct {
 	state   int
 	since   time.Time
-	ticket  json.RawMessage
+	attempt uint64
+	ticket  json.RawMessage // 大厅当前票据；计时器持有排队时的独立快照
 	timer   *time.Timer
+	cancel  context.CancelFunc // native allocation, independent of legacy timer
 	current *MatchRecord
 }
 
 // normalizeMatchOpts 给零值补默认（selfcheck / 未配置时也能工作）。
 func normalizeMatchOpts(o MatchOptions) MatchOptions {
+	// 本地房间硬上限：1 名本地玩家 + 最多 99 名补位成员。
+	if o.Population > maxMatchPopulation {
+		o.Population = maxMatchPopulation
+	}
+	if o.CasualPopulation > maxMatchPopulation {
+		o.CasualPopulation = maxMatchPopulation
+	}
+	if o.BotsCount > maxMatchPopulation-1 {
+		o.BotsCount = maxMatchPopulation - 1
+	}
 	if o.DelayMs <= 0 {
 		o.DelayMs = 2500
 	}
@@ -148,13 +166,35 @@ func (h *host) opRequestMatch(args []json.RawMessage) json.RawMessage {
 	if len(ticket) == 0 {
 		ticket = h.mm.ticket
 	}
-	if len(ticket) > 0 {
-		h.mm.ticket = append(json.RawMessage(nil), ticket...)
-	}
 	if h.mm.state == matchMatching {
-		// 重复点开始：沿用现有计时器
+		// 重复点开始：继续等待原票据，不重置计时器。
 		h.mmu.Unlock()
 		return envOKPayload(map[string]any{"Matching": true, "Duplicate": true})
+	}
+	if h.nativeAdmissionDeliveredLocked() {
+		h.mmu.Unlock()
+		return envOKPayload(map[string]any{"Matching": false, "Duplicate": true})
+	}
+	league, party, maps := parseTicket(ticket)
+	if league == "" {
+		league = h.mopts.ModeName
+	}
+	var casual *MatchRecord
+	if isCasualLeague(league) {
+		// The menu's default casual selection need not have sent a ticket yet.
+		if len(ticket) == 0 {
+			ticket = json.RawMessage(casualSquadTicket)
+		}
+		plan, err := PlanCasualTicket(h.mopts, ticket)
+		if err != nil {
+			h.mmu.Unlock()
+			return envErrPayload("InvalidMatchingTicket", err.Error())
+		}
+		casual = &plan
+	}
+	if len(ticket) > 0 {
+		ticket = append(json.RawMessage(nil), ticket...)
+		h.mm.ticket = ticket
 	}
 	if h.mm.timer != nil {
 		h.mm.timer.Stop()
@@ -163,14 +203,36 @@ func (h *host) opRequestMatch(args []json.RawMessage) json.RawMessage {
 	h.mm.state = matchMatching
 	h.mm.since = time.Now()
 	h.mm.current = nil
-	delay := time.Duration(h.mopts.DelayMs) * time.Millisecond
-	h.mm.timer = time.AfterFunc(delay, h.finishMatching)
+	h.mm.attempt++
+	attempt := h.mm.attempt
+	if casual != nil {
+		casual.MatchID = fmt.Sprintf("%s.%d", casual.MatchID, attempt)
+		ctx := h.beginCasualLocked(attempt)
+		h.mmu.Unlock()
+		h.logf("info", "休闲匹配 %s 地图=%s 真人=%d 人机=%d，等待原生运行端就绪", casual.MatchID, casual.MapName, casual.RealPlayers, casual.BotsCount)
+		h.invalidate("client.match", "", "")
+		if h.casualRuntime != nil {
+			go h.allocateCasual(ctx, attempt, ticket, *casual)
+		}
+		return envOKPayload(map[string]any{"Matching": true})
+	}
+	// Legacy non-casual flow. Casual never reaches the timer or POBG bridge.
+	offline := h.mopts.LaunchOffline
+	autoFinish := offline || h.mopts.PushStartGame
+	if autoFinish {
+		delay := time.Duration(h.mopts.DelayMs) * time.Millisecond
+		h.mm.timer = time.AfterFunc(delay, func() { h.finishMatching(attempt, ticket, offline) })
+	}
 	h.mmu.Unlock()
 
-	league, party, maps := parseTicket(ticket)
-	h.logf("info", "开始匹配 league=%s party=%s 候选地图=%d 延迟=%dms（%dms 后进 Gaming）",
-		league, party, len(maps), h.mopts.DelayMs, h.mopts.DelayMs)
-	// 立刻通知前端重拉 GetUserMatchingInfo，UI 才会显示「匹配中」
+	if autoFinish {
+		h.logf("info", "开始匹配 league=%s party=%s 候选地图=%d 延迟=%dms 后完成",
+			league, party, len(maps), h.mopts.DelayMs)
+	} else {
+		h.logf("info", "开始匹配 league=%s party=%s 候选地图=%d：未配置对局服，保持 Matching 等待 dedicated server",
+			league, party, len(maps))
+	}
+	// 立刻通知前端重拉 GetUserMatchingInfo，UI 才会显示「匹配中」和取消按钮
 	h.invalidate("client.match", "", "")
 	return envOKPayload(map[string]any{"Matching": true})
 }
@@ -178,14 +240,12 @@ func (h *host) opRequestMatch(args []json.RawMessage) json.RawMessage {
 // opCancelMatch 取消匹配 / 排队。
 func (h *host) opCancelMatch() json.RawMessage {
 	h.mmu.Lock()
-	if h.mm.timer != nil {
-		h.mm.timer.Stop()
-		h.mm.timer = nil
+	if h.nativeAdmissionDeliveredLocked() {
+		h.mmu.Unlock()
+		return envOKPayload(map[string]any{}) // session is no longer a queue entry
 	}
 	was := h.mm.state
-	h.mm.state = matchNone
-	h.mm.since = time.Now()
-	h.mm.current = nil
+	h.clearMatchLocked()
 	h.mmu.Unlock()
 	h.logf("info", "取消匹配（原状态 %d）", was)
 	if was != matchNone {
@@ -194,36 +254,42 @@ func (h *host) opCancelMatch() json.RawMessage {
 	return envOKPayload(map[string]any{})
 }
 
-// resetMatch 在页面重连时把状态机复位（重进大厅 / 从离线对局回来）。
-func (h *host) resetMatch() {
-	h.mmu.Lock()
+// clearMatchLocked retires the attempt before any asynchronous reply can use it.
+func (h *host) clearMatchLocked() {
 	if h.mm.timer != nil {
 		h.mm.timer.Stop()
 		h.mm.timer = nil
 	}
-	was := h.mm.state
+	if h.mm.cancel != nil {
+		h.mm.cancel()
+		h.mm.cancel = nil
+	}
 	h.mm.state = matchNone
 	h.mm.since = time.Now()
 	h.mm.current = nil
-	h.mmu.Unlock()
-	if was != matchNone {
-		h.logf("info", "页面重连，匹配状态 %d → 0", was)
-	}
 }
 
 // finishMatching 计时器到点：生成对局记录 + 人机名单，通知前端并推进脱机对局。
-func (h *host) finishMatching() {
+func (h *host) finishMatching(attempt uint64, ticket json.RawMessage, offline bool) {
 	h.mmu.Lock()
-	if h.mm.state != matchMatching {
+	// Stop 不保证已经开始执行的回调退出；旧回调不能完成后来创建的匹配。
+	if h.mm.state != matchMatching || h.mm.attempt != attempt || h.mm.cancel != nil || (!offline && !h.mopts.PushStartGame) {
 		h.mmu.Unlock()
 		return
 	}
-	rec := h.buildMatch(h.mm.ticket)
+	rec := h.buildMatch(ticket)
+	switch {
+	case offline && h.mopts.PushStartGame:
+		rec.Delivered = "offline+startgame"
+	case offline:
+		rec.Delivered = "offline"
+	default:
+		rec.Delivered = "startgame"
+	}
 	h.mm.state = matchGaming
 	h.mm.since = time.Now()
 	h.mm.current = rec
 	h.mm.timer = nil
-	ticket := h.mm.ticket
 	h.mmu.Unlock()
 
 	h.logf("info", "匹配成功 %s league=%s party=%s 地图=%s 人机=%d（难度 %s）→ Gaming",
@@ -231,15 +297,14 @@ func (h *host) finishMatching() {
 	h.recordMatch(rec)
 	h.invalidate("client.match", "", "")
 
-	if h.mopts.LaunchOffline {
-		rec.Delivered = "offline"
+	if offline {
 		seq := h.cmds.put(&bridgeCmd{
 			Cmd:       "offline",
 			SessionID: rec.MatchID,
 			ModeName:  rec.ModeName,
 			Extra:     "match",
 		})
-		h.logf("info", "已下发桥命令 offline（seq %d，页面轮询后进 POBG 离线对局）", seq)
+		h.logf("info", "已下发桥命令 offline（seq %d，显式配置才进入 POBG）", seq)
 	}
 	if h.mopts.PushStartGame {
 		key := randomHex(16)
@@ -250,17 +315,7 @@ func (h *host) finishMatching() {
 			[]any{},
 			ticket,
 		)
-		if rec.Delivered == "" {
-			rec.Delivered = "startgame"
-		} else {
-			rec.Delivered += "+startgame"
-		}
 	}
-	h.mmu.Lock()
-	if h.mm.current == rec {
-		h.mm.current = rec
-	}
-	h.mmu.Unlock()
 }
 
 // recordMatch 把对局记录写进玩家存档（Progress.lastMatch / matchHistory / matchesPlayed）。
@@ -301,6 +356,10 @@ func (h *host) recordMatch(rec *MatchRecord) {
 	}
 }
 
+func isCasualLeague(league string) bool {
+	return strings.EqualFold(league, "airoyale")
+}
+
 // buildMatch 生成对局记录与人机名单（解析票据里的联赛/队伍/地图）。
 func (h *host) buildMatch(ticket json.RawMessage) *MatchRecord {
 	league, party, maps := parseTicket(ticket)
@@ -311,7 +370,11 @@ func (h *host) buildMatch(ticket json.RawMessage) *MatchRecord {
 		party = "squad"
 	}
 	if len(maps) == 0 {
-		maps = allMaps
+		if isCasualLeague(league) {
+			maps = []string{mapErangelAI}
+		} else {
+			maps = allMaps
+		}
 	}
 	teamSize := partyTeamSize(party)
 	bt := h.mopts.BotsTeamSize
@@ -330,31 +393,42 @@ func (h *host) buildMatch(ticket json.RawMessage) *MatchRecord {
 		BotDifficulty: h.mopts.BotDifficulty,
 		StartedAt:     now,
 		Bots:          []BotMember{},
+		RealPlayers:   1,
 	}
-	rec.Bots = h.buildBots(teamSize, bt, rec)
+	rec.Bots = h.buildBots(teamSize, bt, league)
 	rec.BotsCount = len(rec.Bots)
+	rec.Population = rec.RealPlayers + rec.BotsCount
 	return rec
 }
 
 // buildBots 生成补位人机：本地玩家固定坐 team 0 / slot 0，其余槽位按配置填。
-func (h *host) buildBots(teamSize, botTeamSize int, rec *MatchRecord) []BotMember {
+func (h *host) buildBots(teamSize, botTeamSize int, league string) []BotMember {
 	o := h.mopts
 	if !o.BotsEnabled {
 		return []BotMember{}
 	}
-	type slotPos struct{ team, slot int }
-	positions := make([]slotPos, 0, o.BotsCount+teamSize)
-	if o.FillTeam && teamSize > 1 {
-		for s := 1; s < teamSize; s++ {
-			positions = append(positions, slotPos{0, s})
-		}
+	teammates := 0
+	if o.FillTeam {
+		teammates = teamSize - 1
 	}
-	rest := o.BotsCount
-	for team := 1; rest > 0; team++ {
-		for s := 0; s < botTeamSize && rest > 0; s++ {
-			positions = append(positions, slotPos{team, s})
-			rest--
-		}
+	// 旧 count 只统计敌方人机；无论哪种配置，本队补位都计入总上限。
+	target := o.Population
+	if isCasualLeague(league) && o.CasualPopulation > 0 {
+		target = o.CasualPopulation
+	}
+	budget := min(o.BotsCount, maxMatchPopulation-1-teammates) + teammates
+	if target > 0 {
+		budget = min(target, maxMatchPopulation) - 1
+	}
+	teammates = min(teammates, budget)
+
+	type slotPos struct{ team, slot int }
+	positions := make([]slotPos, 0, budget)
+	for slot := 1; slot <= teammates; slot++ {
+		positions = append(positions, slotPos{0, slot})
+	}
+	for i := 0; i < budget-teammates; i++ {
+		positions = append(positions, slotPos{1 + i/botTeamSize, i % botTeamSize})
 	}
 	base := 50
 	switch strings.ToLower(o.BotDifficulty) {
